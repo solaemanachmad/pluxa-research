@@ -1,0 +1,36 @@
+name: pluxa-compute-qa
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: qa
+      POSTGRES_PASSWORD: qa
+      POSTGRES_DB: pluxa_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qa -d pluxa_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [qa]
+  tests:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.qa
+    environment:
+      PLUXA_TEST_DATABASE: postgresql://qa:qa@database:5432/pluxa_test
+      PYTHONDONTWRITEBYTECODE: "1"
+    depends_on:
+      database:
+        condition: service_healthy
+    networks: [qa]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+networks:
+  qa:
+    internal: true
