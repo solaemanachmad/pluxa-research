@@ -9,6 +9,8 @@ from hub.services.exp import compare_experiments, route_node
 class FakeDB:
     async def list_experiments(self, project_slug: str, limit: int = 20):
         return [
+            {"id": "exp-failed", "name": "failed", "target_node": "pc", "status": "failed", "metrics": {"f1": 1.0}},
+            {"id": "exp-running", "name": "running", "target_node": "pc", "status": "running", "metrics": {"f1": 1.0}},
             {"id": "exp-1", "name": "cnn", "target_node": "kaggle", "dataset_slug": "gazecom", "status": "completed", "metrics": {"f1": 0.88}},
             {"id": "exp-2", "name": "timesnet", "target_node": "kaggle", "dataset_slug": "gazecom", "status": "completed", "metrics": {"f1": 0.93}},
             {"id": "exp-3", "name": "baseline", "target_node": "pc", "dataset_slug": "", "status": "completed", "metrics": {}},

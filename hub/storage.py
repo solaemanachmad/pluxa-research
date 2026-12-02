@@ -22,9 +22,11 @@ class LocalStorage:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, key: str) -> Path:
-        clean = key.lstrip("/").replace("..", "")
-        target = (self.root / clean).resolve()
-        if not str(target).startswith(str(self.root)):
+        path = Path(key)
+        if not key or path.anchor or ".." in path.parts:
+            raise ValueError("Invalid storage key path")
+        target = (self.root / path).resolve()
+        if target == self.root or not target.is_relative_to(self.root):
             raise ValueError("Invalid storage key path")
         return target
 

@@ -88,7 +88,11 @@ async def compare_experiments(
         except (TypeError, ValueError):
             return float("-inf")
 
-    ranked = sorted(exps, key=_score, reverse=True)[:limit]
+    ranked = sorted(
+        (item for item in exps if item.get("status") == "completed"),
+        key=_score,
+        reverse=True,
+    )[:limit]
     return {
         "project": project,
         "ranked_by": metric,

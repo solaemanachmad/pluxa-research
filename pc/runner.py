@@ -16,7 +16,7 @@ def resolve_script(work_root: Path, script: str) -> Path:
         raise ValueError("Experiment script path is empty.")
     candidate = (work_root / script).resolve()
     root_resolved = work_root.resolve()
-    if not str(candidate).startswith(str(root_resolved)):
+    if not candidate.is_relative_to(root_resolved):
         raise ValueError(f"Script path escapes work_dir: {script}")
     if not candidate.is_file():
         raise FileNotFoundError(f"Experiment script not found: {candidate}")
@@ -27,7 +27,11 @@ def execute_job(job: dict[str, Any], work_dir: str, timeout: int = 3600) -> dict
     """Execute a claimed experiment job and collect metrics.json + logs."""
     exp_id = job["id"]
     work_root = Path(work_dir).resolve()
-    run_dir = work_root / exp_id
+    if not isinstance(exp_id, str) or not exp_id.startswith("exp-") or not exp_id[4:].isalnum():
+        raise ValueError("Invalid experiment ID")
+    run_dir = (work_root / exp_id).resolve()
+    if not run_dir.is_relative_to(work_root):
+        raise ValueError("Invalid run directory")
     run_dir.mkdir(parents=True, exist_ok=True)
 
     config_path = run_dir / "config.json"
@@ -44,7 +48,8 @@ def execute_job(job: dict[str, Any], work_dir: str, timeout: int = 3600) -> dict
             "artifact_url": str(run_dir),
         }
 
-    env = os.environ.copy()
+    allowed = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "LC_ALL", "CUDA_VISIBLE_DEVICES"}
+    env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
     env["EXP_ID"] = exp_id
     env["EXP_CONFIG"] = str(config_path)
     env["EXP_METRICS"] = str(metrics_path)
