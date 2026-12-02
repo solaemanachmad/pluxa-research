@@ -53,3 +53,25 @@ class TestQueue(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await engine.poll(row))
         async with self.pool.acquire() as conn:
             self.assertEqual(await conn.fetchval("SELECT state FROM compute_jobs WHERE id=$1", self.id), "completed")
+
+    async def test_expired_dispatch(self):
+        await self.enqueue()
+        row = await self.queue.claim("crashed")
+        fence = row["fence"]
+        self.assertFalse(await self.queue.select(self.id, "other", fence, "mock"))
+        self.assertTrue(await self.queue.select(self.id, "crashed", fence, "mock"))
+        self.assertFalse(await self.queue.select(self.id, "crashed", fence, "other"))
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE compute_jobs SET lease_until=now()-interval '1 second' WHERE id=$1",
+                self.id,
+            )
+        self.assertGreaterEqual(await self.queue.recover(), 1)
+        async with self.pool.acquire() as conn:
+            recovered = await conn.fetchrow("SELECT * FROM compute_jobs WHERE id=$1", self.id)
+        self.assertEqual(recovered["state"], "reconcile")
+        self.assertEqual(recovered["provider"], "mock")
+        self.assertIsNone(recovered["lease_owner"])
+        self.assertGreater(recovered["fence"], fence)
+        self.assertFalse(await self.queue.transition(self.id, "crashed", fence, "dispatching", "running"))
+        self.assertIsNone(await self.queue.claim("replacement"))
