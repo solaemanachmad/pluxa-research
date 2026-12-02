@@ -123,3 +123,19 @@ class Queue:
                    ORDER BY updated_at, id""", owner,
             )
             return [dict(row) for row in rows]
+
+    async def select(self, job_id: str, owner: str, fence: int, provider: str) -> bool:
+        """Record dispatch intent before contacting the external provider."""
+        if not provider:
+            raise ValueError("Provider required")
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                """UPDATE compute_jobs SET provider=$4, updated_at=now()
+                   WHERE id=$1 AND lease_owner=$2 AND fence=$3
+                   AND state='dispatching' AND lease_until>now()
+                   AND provider IS NULL RETURNING id""",
+                job_id, owner, fence, provider,
+            )
+            if row:
+                await self.event(conn, job_id, "dispatching")
+            return row is not None
