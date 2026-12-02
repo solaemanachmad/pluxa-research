@@ -51,7 +51,7 @@ class Queue:
                        ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
                    )
                    UPDATE compute_jobs j SET state='dispatching', lease_owner=$1,
-                       lease_until=now()+$2*interval '1 second',
+                       lease_until=now()+$2::integer*interval '1 second',
                        fence=fence+1, updated_at=now()
                    FROM candidate WHERE j.id=candidate.id RETURNING j.*""",
                 owner, seconds,
@@ -65,7 +65,7 @@ class Queue:
             raise ValueError("Invalid lease duration")
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                """UPDATE compute_jobs SET lease_until=now()+$4*interval '1 second',
+                """UPDATE compute_jobs SET lease_until=now()+$4::integer*interval '1 second',
                        updated_at=now()
                    WHERE id=$1 AND lease_owner=$2 AND fence=$3 AND lease_until>now()
                        AND state IN ('dispatching','running','collecting') RETURNING id""",
@@ -85,3 +85,31 @@ class Queue:
             for row in rows:
                 await self.event(conn, row["id"], "reconcile")
             return len(rows)
+
+    async def transition(self, job_id: str, owner: str, fence: int,
+                         previous: str, state: str, provider: str | None = None,
+                         execution: str | None = None, result: dict | None = None) -> bool:
+        allowed = {
+            "dispatching": {"running", "queued", "reconcile"},
+            "running": {"collecting", "failed", "cancelled", "reconcile"},
+            "collecting": {"completed", "reconcile"},
+        }
+        if state not in allowed.get(previous, set()):
+            raise ValueError("Invalid state transition")
+        release = state in {"queued", "completed", "failed", "cancelled", "reconcile"}
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                """UPDATE compute_jobs SET state=$5,
+                       provider=COALESCE($6, provider), execution=COALESCE($7, execution),
+                       result=COALESCE($8::jsonb, result),
+                       lease_owner=CASE WHEN $9 THEN NULL ELSE lease_owner END,
+                       lease_until=CASE WHEN $9 THEN NULL ELSE lease_until END,
+                       updated_at=now()
+                   WHERE id=$1 AND lease_owner=$2 AND fence=$3 AND state=$4
+                       AND lease_until>now() RETURNING id""",
+                job_id, owner, fence, previous, state, provider, execution,
+                json.dumps(result) if result is not None else None, release,
+            )
+            if row:
+                await self.event(conn, job_id, state)
+            return row is not None
