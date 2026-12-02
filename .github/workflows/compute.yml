@@ -1,0 +1,21 @@
+name: Compute QA
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feat/compute-orchestrator]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -p test_compute.py -v
+      - run: python -m unittest discover -s tests -p test_engine.py -v
