@@ -48,7 +48,7 @@ class Queue:
             row = await conn.fetchrow(
                 """WITH candidate AS (
                        SELECT id FROM compute_jobs WHERE state='queued'
-                       ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
+                       ORDER BY updated_at, id FOR UPDATE SKIP LOCKED LIMIT 1
                    )
                    UPDATE compute_jobs j SET state='dispatching', lease_owner=$1,
                        lease_until=now()+$2::integer*interval '1 second',
@@ -74,16 +74,16 @@ class Queue:
             return row is not None
 
     async def recover(self) -> int:
-        """Quarantine uncertain external executions; never blindly resubmit."""
+        """Requeue unsent claims; quarantine uncertain external executions."""
         async with self.pool.acquire() as conn, conn.transaction():
             rows = await conn.fetch(
-                """UPDATE compute_jobs SET state='reconcile', lease_owner=NULL,
+                """UPDATE compute_jobs SET state=CASE WHEN state='dispatching' AND provider IS NULL AND execution IS NULL THEN 'queued' ELSE 'reconcile' END, lease_owner=NULL,
                        lease_until=NULL, fence=fence+1, updated_at=now()
                    WHERE state IN ('dispatching','running','collecting')
-                       AND lease_until<=now() RETURNING id"""
+                       AND lease_until<=now() RETURNING id, state"""
             )
             for row in rows:
-                await self.event(conn, row["id"], "reconcile")
+                await self.event(conn, row["id"], row["state"])
             return len(rows)
 
     async def transition(self, job_id: str, owner: str, fence: int,
