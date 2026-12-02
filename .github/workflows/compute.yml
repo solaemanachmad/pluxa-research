@@ -64,3 +64,6 @@ jobs:
           persist-credentials: false
       - run: docker compose -f infra/compose.qa.yml config --quiet
       - run: python -m py_compile infra/run-qa.py
+      - run: docker compose -f infra/compose.qa.yml up --build --abort-on-container-exit --exit-code-from tests
+      - if: always()
+        run: docker compose -f infra/compose.qa.yml down --volumes
