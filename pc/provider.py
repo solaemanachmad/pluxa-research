@@ -10,6 +10,8 @@ import math
 
 from hub.compute.contracts import Execution, Job, Resource, Result, State
 from pc.runner import execute_job
+from pc.journal import Journal
+from pathlib import Path
 
 
 class LocalProvider:
@@ -24,6 +26,12 @@ class LocalProvider:
         self.results = {}
         self.tasks = {}
         self.lock = asyncio.Lock()
+        self.journal = Journal(Path(work_dir) / 'compute.sqlite3')
+        for row in self.journal.rows():
+            self.specs[row['id']] = row['spec']
+            self.runs[row['id']] = Execution(row['id'], State(row['state']))
+            if row['metrics'] is not None:
+                self.results[row['id']] = Result(metrics=json.loads(row['metrics']))
 
     async def resources(self):
         async with self.lock:
@@ -42,6 +50,8 @@ class LocalProvider:
                 raise ValueError("Job is not registered for local CPU execution")
             if any(run.state == State.RUNNING for run in self.runs.values()):
                 raise RuntimeError("PC is busy")
+            if not self.journal.reserve(job.id, spec):
+                raise RuntimeError('Execution already reserved; reload journal')
             self.specs[job.id] = spec
             self.runs[job.id] = Execution(job.id, State.RUNNING)
             self.tasks[job.id] = asyncio.create_task(self.execute(job, self.scripts[key]))
@@ -61,10 +71,12 @@ class LocalProvider:
                 raise ValueError("Invalid metrics")
             async with self.lock:
                 state = State.COMPLETED if output["status"] == "completed" else State.FAILED
+                self.journal.finish(job.id, state.value, metrics)
                 self.results[job.id] = Result(metrics=metrics)
                 self.runs[job.id] = Execution(job.id, state)
         except Exception:
             async with self.lock:
+                self.journal.finish(job.id, 'failed')
                 self.runs[job.id] = Execution(job.id, State.FAILED)
 
     async def status(self, execution):
