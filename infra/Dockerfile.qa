@@ -1,0 +1,11 @@
+FROM python:3.12-slim
+WORKDIR /qa
+RUN pip install --no-cache-dir asyncpg fastapi httpx
+COPY hub/compute /qa/hub/compute
+COPY pc /qa/pc
+COPY kaggle /qa/kaggle
+COPY tests /qa/tests
+COPY infra/migrations /qa/infra/migrations
+COPY infra/run-qa.py /qa/run-qa.py
+USER 65534:65534
+CMD ["python", "/qa/run-qa.py"]
