@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-from kaggle.cli import KaggleCLI
+from hub.compute.kagglecli import KaggleCLI
 
 
 class KaggleCLITests(unittest.IsolatedAsyncioTestCase):
