@@ -9,6 +9,7 @@ import json
 import math
 
 from hub.compute.contracts import Execution, Job, Resource, Result, State
+from hub.compute.collector import Collector
 from pc.runner import execute_job
 from pc.journal import Journal
 from pathlib import Path
@@ -17,10 +18,11 @@ from pathlib import Path
 class LocalProvider:
     name = "pc"
 
-    def __init__(self, work_dir, scripts, timeout=3600):
+    def __init__(self, work_dir, scripts, timeout=3600, artifact_root=None):
         self.work_dir = work_dir
         self.scripts = dict(scripts)
         self.timeout = timeout
+        self.collector = Collector(artifact_root) if artifact_root is not None else None
         self.runs = {}
         self.specs = {}
         self.results = {}
@@ -93,4 +95,12 @@ class LocalProvider:
         async with self.lock:
             if self.runs[execution].state != State.COMPLETED:
                 raise RuntimeError("Execution not completed")
-            return self.results[execution]
+            result = self.results[execution]
+            if self.collector is None:
+                return result
+            spec = json.loads(self.specs[execution])
+            spec['datasets'] = tuple(spec['datasets'])
+            job = Job(**spec)
+            directory = Path(self.work_dir) / ('exp-' + hashlib.sha256(execution.encode()).hexdigest())
+        digest = await asyncio.to_thread(self.collector.collect, job, self.name, execution, directory)
+        return Result(metrics=result.metrics, artifacts=(digest,))
