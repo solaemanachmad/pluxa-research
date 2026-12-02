@@ -113,3 +113,13 @@ class Queue:
             if row:
                 await self.event(conn, job_id, state)
             return row is not None
+
+    async def owned(self, owner: str) -> list[dict]:
+        """Return live executions assigned to this worker."""
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT * FROM compute_jobs WHERE lease_owner=$1
+                   AND state='running' AND lease_until>now()
+                   ORDER BY updated_at, id""", owner,
+            )
+            return [dict(row) for row in rows]
