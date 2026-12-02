@@ -36,6 +36,8 @@ class Engine:
             _, name, provider = sorted(candidates, key=lambda item: (-item[0], item[1]))[0]
             if not await self.queue.renew(*key, seconds=120):
                 return False
+            if not await self.queue.select(*key, provider=name):
+                return False
             run = await asyncio.wait_for(provider.submit(job), 30)
             return await self.queue.transition(
                 *key, "dispatching", "running", provider=name, execution=run.id,
