@@ -19,6 +19,7 @@ jobs:
           python-version: "3.12"
       - run: python -m unittest discover -s tests -p test_compute.py -v
       - run: python -m unittest discover -s tests -p test_engine.py -v
+      - run: python -m unittest discover -s tests -p test_worker.py -v
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 10
