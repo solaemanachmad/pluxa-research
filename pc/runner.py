@@ -48,7 +48,8 @@ def execute_job(job: dict[str, Any], work_dir: str, timeout: int = 3600) -> dict
             "artifact_url": str(run_dir),
         }
 
-    env = os.environ.copy()
+    allowed = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "LC_ALL", "CUDA_VISIBLE_DEVICES"}
+    env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
     env["EXP_ID"] = exp_id
     env["EXP_CONFIG"] = str(config_path)
     env["EXP_METRICS"] = str(metrics_path)
