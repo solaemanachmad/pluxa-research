@@ -75,3 +75,18 @@ class TestQueue(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(recovered["fence"], fence)
         self.assertFalse(await self.queue.transition(self.id, "crashed", fence, "dispatching", "running"))
         self.assertIsNone(await self.queue.claim("replacement"))
+
+    async def test_recover_unsent_claim(self):
+        await self.enqueue()
+        row = await self.queue.claim("crashed")
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE compute_jobs SET lease_until=now()-interval '1 second' WHERE id=$1",
+                self.id,
+            )
+        self.assertGreaterEqual(await self.queue.recover(), 1)
+        replacement = await self.queue.claim("replacement")
+        self.assertEqual(replacement["id"], self.id)
+        self.assertGreater(replacement["fence"], row["fence"])
+        self.assertFalse(await self.queue.select(self.id, "crashed", row["fence"], "mock"))
+        self.assertTrue(await self.queue.transition(self.id, "replacement", replacement["fence"], "dispatching", "reconcile"))
