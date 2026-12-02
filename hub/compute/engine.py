@@ -52,6 +52,9 @@ class Engine:
             return False
         provider = self.registry.get(row["provider"])
         run = await asyncio.wait_for(provider.status(row["execution"]), 30)
+        if run.id != row['execution']:
+            await self.queue.transition(*key, 'running', 'reconcile')
+            return False
         if run.state in {State.FAILED, State.CANCELLED}:
             return await self.queue.transition(*key, "running", run.state.value)
         if run.state != State.COMPLETED:
