@@ -1,0 +1,87 @@
+"""PostgreSQL job queue with transactional claims and fenced leases."""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+
+from hub.compute.contracts import Job
+
+
+class Queue:
+    def __init__(self, pool) -> None:
+        self.pool = pool
+
+    async def create(self, job: Job) -> dict:
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                """INSERT INTO compute_jobs (id, project, specification)
+                   VALUES ($1, $2, $3::jsonb)
+                   ON CONFLICT (id) DO NOTHING RETURNING *""",
+                job.id, job.project, json.dumps(asdict(job)),
+            )
+            if row is None:
+                raise ValueError("Job ID already exists")
+            await self.event(conn, job.id, "draft")
+            return dict(row)
+
+    async def event(self, conn, job_id: str, state: str) -> None:
+        await conn.execute(
+            "INSERT INTO compute_events (job_id, state) VALUES ($1, $2)",
+            job_id, state,
+        )
+
+    async def approve(self, job_id: str, project: str) -> bool:
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                """UPDATE compute_jobs SET state='queued', updated_at=now()
+                   WHERE id=$1 AND project=$2 AND state='draft' RETURNING id""",
+                job_id, project,
+            )
+            if row:
+                await self.event(conn, job_id, "queued")
+            return row is not None
+
+    async def claim(self, owner: str, seconds: int = 60) -> dict | None:
+        if not owner or seconds < 1:
+            raise ValueError("Invalid lease")
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                """WITH candidate AS (
+                       SELECT id FROM compute_jobs WHERE state='queued'
+                       ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
+                   )
+                   UPDATE compute_jobs j SET state='dispatching', lease_owner=$1,
+                       lease_until=now()+$2*interval '1 second',
+                       fence=fence+1, updated_at=now()
+                   FROM candidate WHERE j.id=candidate.id RETURNING j.*""",
+                owner, seconds,
+            )
+            if row:
+                await self.event(conn, row["id"], "dispatching")
+            return dict(row) if row else None
+
+    async def renew(self, job_id: str, owner: str, fence: int, seconds: int = 60) -> bool:
+        if seconds < 1:
+            raise ValueError("Invalid lease duration")
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """UPDATE compute_jobs SET lease_until=now()+$4*interval '1 second',
+                       updated_at=now()
+                   WHERE id=$1 AND lease_owner=$2 AND fence=$3 AND lease_until>now()
+                       AND state IN ('dispatching','running','collecting') RETURNING id""",
+                job_id, owner, fence, seconds,
+            )
+            return row is not None
+
+    async def recover(self) -> int:
+        """Quarantine uncertain external executions; never blindly resubmit."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            rows = await conn.fetch(
+                """UPDATE compute_jobs SET state='reconcile', lease_owner=NULL,
+                       lease_until=NULL, fence=fence+1, updated_at=now()
+                   WHERE state IN ('dispatching','running','collecting')
+                       AND lease_until<=now() RETURNING id"""
+            )
+            for row in rows:
+                await self.event(conn, row["id"], "reconcile")
+            return len(rows)
