@@ -129,6 +129,24 @@ CREATE TABLE IF NOT EXISTS experiments (
 CREATE INDEX IF NOT EXISTS idx_experiments_project ON experiments(project_slug, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_experiments_queue ON experiments(target_node, status, created_at ASC);
 
+-- Code & artifact references linked to research projects and papers (GitHub, HuggingFace, Kaggle, Docs)
+CREATE TABLE IF NOT EXISTS code_references (
+    id SERIAL PRIMARY KEY,
+    project_slug TEXT NOT NULL REFERENCES projects(slug) ON DELETE CASCADE,
+    paper_id INT REFERENCES papers(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL DEFAULT 'github',
+    title TEXT NOT NULL,
+    repo_or_url TEXT NOT NULL,
+    git_ref TEXT DEFAULT '',
+    file_path TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    tags TEXT[] DEFAULT '{}',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_code_refs_project ON code_references(project_slug, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_code_refs_paper ON code_references(paper_id);
+
 -- Seed initial research projects
 INSERT INTO projects (slug, name, category, status, description, tags)
 VALUES

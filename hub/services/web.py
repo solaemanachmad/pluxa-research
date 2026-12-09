@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx
 
+from hub.services.net import validate_public_url
+
 
 def html_to_text(raw_html: str, max_chars: int = 8000) -> str:
     """Strip scripts, styles, and HTML tags into clean, token-efficient plain text."""
@@ -22,11 +24,13 @@ def html_to_text(raw_html: str, max_chars: int = 8000) -> str:
 
 
 async def fetch_page(url: str, max_chars: int = 8000) -> dict[str, Any]:
-    """Fetch a web page or documentation URL and extract clean text."""
-    headers = {"User-Agent": "mcp-hub/0.1 (+https://github.com/solaemanachmad/mcp-hub)"}
+    """Fetch a public web page or documentation URL and extract clean text."""
+    safe_url = validate_public_url(url)
+    headers = {"User-Agent": "pluxa-research/0.2 (+https://github.com/solaemanachmad/pluxa-research)"}
     async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        resp = await client.get(url, headers=headers)
+        resp = await client.get(safe_url, headers=headers)
         resp.raise_for_status()
+        validate_public_url(str(resp.url))
         content_type = resp.headers.get("content-type", "")
         raw = resp.text
 
