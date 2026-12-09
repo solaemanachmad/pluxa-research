@@ -12,6 +12,7 @@ from hub.api import router as api_router
 from hub.auth import TokenMiddleware
 from hub.config import get_settings
 from hub.db import db
+from hub.research_api import router as research_router
 from hub.server import LOADED_PLUGINS, mcp
 from hub.ui import router as ui_router
 
@@ -29,8 +30,8 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     application = FastAPI(
-        title="Pluxa Research MCP",
-        version="0.3.0",
+        title="Pluxa Research",
+        version="0.4.0",
         lifespan=lifespan,
     )
     application.add_middleware(TokenMiddleware)
@@ -41,11 +42,12 @@ def create_app() -> FastAPI:
         return {
             "status": "ok",
             "service": "pluxa-research",
-            "version": "0.3.0",
+            "version": "0.4.0",
             "mode": settings.extension_mode,
             "plugins": list(LOADED_PLUGINS),
         }
 
+    application.include_router(research_router)
     application.include_router(api_router)
     application.include_router(ui_router)
     application.mount("/", mcp_app)

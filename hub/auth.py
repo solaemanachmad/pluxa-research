@@ -13,15 +13,13 @@ from hub.config import get_settings
 
 
 def extract_token(request: Request) -> str:
-    """Extract bearer token, X-API-Key header, or ?token= query param for /dashboard."""
+    """Extract bearer token or X-API-Key header."""
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
     header_key = request.headers.get("x-api-key", "").strip()
     if header_key:
         return header_key
-    if request.url.path == "/dashboard":
-        return request.query_params.get("token", "").strip()
     return ""
 
 
@@ -36,11 +34,11 @@ def token_matches(candidate: str, allowed: Iterable[str]) -> bool:
 
 
 class TokenMiddleware(BaseHTTPMiddleware):
-    """Protect /mcp and /api routes while keeping /health public."""
+    """Protect /mcp and /api routes while keeping /health, /, and /dashboard public."""
 
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
-        if path in ("/health", "/"):
+        if path in ("/health", "/", "/dashboard"):
             return await call_next(request)
 
         settings = get_settings()
