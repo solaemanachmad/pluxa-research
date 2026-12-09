@@ -121,6 +121,7 @@ class Database:
                    (SELECT COUNT(*) FROM papers WHERE project_slug = p.slug) AS paper_count,
                    (SELECT COUNT(*) FROM datasets WHERE project_slug = p.slug) AS dataset_count,
                    (SELECT COUNT(*) FROM notes WHERE project_slug = p.slug) AS note_count,
+                   (SELECT COUNT(*) FROM code_references WHERE project_slug = p.slug) AS ref_count,
                    (SELECT COUNT(*) FROM experiments WHERE project_slug = p.slug) AS exp_count
             FROM projects p
             WHERE ($1 = '' OR p.category = $1)
@@ -131,6 +132,14 @@ class Database:
             status.strip().lower(),
         )
         return [dict(r) for r in rows]
+
+    async def delete_project(self, slug: str) -> bool:
+        clean = slug.strip().lower()
+        if not clean or clean == "general":
+            return False
+        pool = self._require_pool()
+        res = await pool.execute("DELETE FROM projects WHERE slug = $1", clean)
+        return res.endswith("1")
 
     # ------------------------------------------------------------------
     # Shared Cross-AI Memory Notes
@@ -150,7 +159,7 @@ class Database:
             """
             INSERT INTO notes (project_slug, title, content, author_ai, tags)
             VALUES ($1, $2, $3, $4, $5)
-            RETURNING id, project_slug, title, content, author_ai, tags, created_at
+            RETURNING id, project_slug, title, content, author_ai, tags, created_at, updated_at
             """,
             proj["slug"],
             title,
@@ -160,20 +169,59 @@ class Database:
         )
         return dict(row)
 
-    async def list_notes(self, project_slug: str, limit: int = 10) -> list[dict[str, Any]]:
+    async def list_notes(
+        self,
+        project_slug: str = "all",
+        limit: int = 20,
+        query_text: str = "",
+    ) -> list[dict[str, Any]]:
         pool = self._require_pool()
+        clean_proj = (project_slug or "all").strip().lower()
+        q = f"%{(query_text or '').strip()}%"
         rows = await pool.fetch(
             """
-            SELECT id, title, content, author_ai, tags, created_at
+            SELECT id, project_slug, title, content, author_ai, tags, created_at, updated_at
             FROM notes
-            WHERE project_slug = $1
-            ORDER BY created_at DESC
-            LIMIT $2
+            WHERE ($1 = 'all' OR project_slug = $1)
+              AND ($2 = '%%' OR title ILIKE $2 OR content ILIKE $2 OR author_ai ILIKE $2)
+            ORDER BY updated_at DESC NULLS LAST, created_at DESC
+            LIMIT $3
             """,
-            project_slug,
-            limit,
+            clean_proj,
+            q,
+            max(1, min(limit, 200)),
         )
         return [dict(r) for r in rows]
+
+    async def update_note(
+        self,
+        note_id: int,
+        title: str | None = None,
+        content: str | None = None,
+        tags: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            """
+            UPDATE notes
+            SET title = COALESCE($2, title),
+                content = COALESCE($3, content),
+                tags = COALESCE($4, tags),
+                updated_at = NOW()
+            WHERE id = $1
+            RETURNING id, project_slug, title, content, author_ai, tags, created_at, updated_at
+            """,
+            note_id,
+            title,
+            content,
+            tags,
+        )
+        return dict(row) if row else None
+
+    async def delete_note(self, note_id: int) -> bool:
+        pool = self._require_pool()
+        res = await pool.execute("DELETE FROM notes WHERE id = $1", note_id)
+        return res.endswith("1")
 
     # ------------------------------------------------------------------
     # Papers, Literature Review Matrix & RAG Chunks
@@ -250,19 +298,76 @@ class Database:
         )
         return dict(row) if row else None
 
-    async def list_papers(self, project_slug: str, limit: int = 50) -> list[dict[str, Any]]:
+    async def update_paper_fields(
+        self,
+        paper_id: int,
+        *,
+        title: str | None = None,
+        authors: str | None = None,
+        year: int | None = None,
+        doi: str | None = None,
+        url: str | None = None,
+        summary: str | None = None,
+        method: str | None = None,
+        dataset_used: str | None = None,
+        key_metrics: str | None = None,
+        limitations: str | None = None,
+    ) -> dict[str, Any] | None:
         pool = self._require_pool()
+        row = await pool.fetchrow(
+            """
+            UPDATE papers
+            SET title = COALESCE($2, title),
+                authors = COALESCE($3, authors),
+                year = COALESCE($4, year),
+                doi = COALESCE($5, doi),
+                url = COALESCE($6, url),
+                summary = COALESCE($7, summary),
+                method = COALESCE($8, method),
+                dataset_used = COALESCE($9, dataset_used),
+                key_metrics = COALESCE($10, key_metrics),
+                limitations = COALESCE($11, limitations)
+            WHERE id = $1
+            RETURNING id, project_slug, title, authors, year, doi, url, abstract, summary,
+                      method, dataset_used, key_metrics, limitations, storage_key, created_at
+            """,
+            paper_id,
+            title,
+            authors,
+            year,
+            doi,
+            url,
+            summary,
+            method,
+            dataset_used,
+            key_metrics,
+            limitations,
+        )
+        return dict(row) if row else None
+
+    async def list_papers(
+        self,
+        project_slug: str = "all",
+        limit: int = 50,
+        query_text: str = "",
+    ) -> list[dict[str, Any]]:
+        pool = self._require_pool()
+        clean_proj = (project_slug or "all").strip().lower()
+        q = f"%{(query_text or '').strip()}%"
         rows = await pool.fetch(
             """
-            SELECT id, project_slug, title, authors, year, doi, url, summary,
-                   method, dataset_used, key_metrics, limitations, storage_key, created_at
-            FROM papers
-            WHERE ($1 = 'all' OR project_slug = $1)
-            ORDER BY year DESC NULLS LAST, id DESC
-            LIMIT $2
+            SELECT p.id, p.project_slug, p.title, p.authors, p.year, p.doi, p.url, p.summary,
+                   p.method, p.dataset_used, p.key_metrics, p.limitations, p.storage_key, p.created_at,
+                   (SELECT COUNT(*) FROM chunks c WHERE c.paper_id = p.id) AS chunk_count
+            FROM papers p
+            WHERE ($1 = 'all' OR p.project_slug = $1)
+              AND ($2 = '%%' OR p.title ILIKE $2 OR p.authors ILIKE $2 OR p.method ILIKE $2 OR p.dataset_used ILIKE $2 OR p.doi ILIKE $2)
+            ORDER BY p.year DESC NULLS LAST, p.id DESC
+            LIMIT $3
             """,
-            project_slug,
-            limit,
+            clean_proj,
+            q,
+            max(1, min(limit, 200)),
         )
         return [dict(r) for r in rows]
 
@@ -270,10 +375,11 @@ class Database:
         pool = self._require_pool()
         row = await pool.fetchrow(
             """
-            SELECT id, project_slug, title, authors, year, doi, url, abstract, summary,
-                   method, dataset_used, key_metrics, limitations, storage_key, created_at
-            FROM papers
-            WHERE id = $1
+            SELECT p.id, p.project_slug, p.title, p.authors, p.year, p.doi, p.url, p.abstract, p.summary,
+                   p.method, p.dataset_used, p.key_metrics, p.limitations, p.storage_key, p.created_at,
+                   (SELECT COUNT(*) FROM chunks c WHERE c.paper_id = p.id) AS chunk_count
+            FROM papers p
+            WHERE p.id = $1
             """,
             paper_id,
         )
@@ -578,6 +684,27 @@ class Database:
             location.strip().lower(),
         )
         return [dict(r) for r in rows]
+
+    async def delete_dataset(self, slug: str) -> bool:
+        pool = self._require_pool()
+        res = await pool.execute("DELETE FROM datasets WHERE slug = $1", slug.strip().lower())
+        return res.endswith("1")
+
+    async def get_overview_counts(self) -> dict[str, int]:
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM projects) AS projects,
+                (SELECT COUNT(*) FROM papers) AS papers,
+                (SELECT COUNT(*) FROM code_references) AS refs,
+                (SELECT COUNT(*) FROM notes) AS notes,
+                (SELECT COUNT(*) FROM datasets) AS datasets
+            """
+        )
+        return {k: int(v or 0) for k, v in dict(row).items()} if row else {
+            "projects": 0, "papers": 0, "refs": 0, "notes": 0, "datasets": 0
+        }
 
     # ------------------------------------------------------------------
     # Compute Nodes

@@ -1,37 +1,72 @@
-# Pluxa Research MCP (`v0.3.0`)
+# Pluxa Research
 
-Official **Research Domain Hub** MCP extension for **Pluxa Core** (and standalone MCP clients).  
-Instead of spinning up separate MCP servers for arXiv, OpenAlex, Semantic Scholar, CrossRef, Context7, PDF RAG, and BibTeX, **Pluxa Research** aggregates mature upstream research APIs behind **1 unified Streamable HTTP MCP endpoint (`/mcp`)** with **12 concise, single-word tools**.
+Research domain extension for Pluxa. Aggregates academic paper search, PDF knowledge base retrieval, code and dataset references, cross-client memory notes, and academic writing behind a single MCP endpoint and management API.
 
-## Flexible Extension Modes
+Managed through the **Research** workspace in Pluxa Console.
 
-- `EXTENSION_MODE=research` *(default)* — loads only the research domain plugins (`research`, `web`, `memory`, `dataset`, `writer`, `prompts`) so Pluxa Core owns machines, files, GitHub, and Kaggle compute without overlap.
-- `EXTENSION_MODE=full` — loads all legacy standalone modules (`ai`, `exp`, `kaggle`, `agent`, `notify`, plus research).
-- `ENABLED_PLUGINS=research,web,memory` — explicit comma-separated allowlist for custom deployments.
+## Capabilities
 
-## Concise Single-Word MCP Tools (`research` mode)
+- **Literature discovery** — Search deduplicated papers across OpenAlex, Semantic Scholar, and arXiv, or verify metadata by DOI via CrossRef.
+- **Knowledge base** — Ingest arXiv papers, public PDF URLs, or uploaded PDFs into PostgreSQL and `pgvector` for semantic and keyword search.
+- **References & datasets** — Link GitHub repositories, HuggingFace models, Kaggle datasets, and documentation pages to projects and papers.
+- **Shared memory** — Maintain persistent project notes synchronized between Pluxa Console and every connected AI client.
+- **Academic writing** — Generate literature review matrices, BibTeX bibliographies, experiment tables, and LaTeX manuscripts for IEEE, Springer, and Elsevier.
 
-When attached to Pluxa Core with slug `research`, each tool is exposed as `research-<tool>`:
+## MCP Tools
 
-| Tool | Public name in Pluxa | Purpose |
-| :--- | :--- | :--- |
-| `find` | `research-find` | Search papers across OpenAlex + Semantic Scholar + arXiv (deduplicated) or verify a DOI via CrossRef |
-| `ingest` | `research-ingest` | Auto-ingest an arXiv ID/URL, public PDF URL, or storage key into PostgreSQL + `pgvector` RAG |
-| `papers` | `research-papers` | Manage stored papers (`list`, `get`, `review`, `delete`) |
-| `kb` | `research-kb` | Semantic RAG search over ingested PDFs |
-| `refs` | `research-refs` | Save/list/delete verified code, model, and dataset references linked to papers & projects |
-| `cite` | `research-cite` | Export verified BibTeX for a `paper_id`, `doi`, `arxiv_id`, or whole `project` |
-| `docs` | `research-docs` | Query up-to-date library/framework docs (Context7 / PyPI) |
-| `fetch` | `research-fetch` | Fetch public documentation pages or JSON APIs (with SSRF guard) |
-| `notes` | `research-notes` | Persistent cross-client research notes & project context (`context`, `save`, `list`, `delete`) |
-| `datasets` | `research-datasets` | Manage research dataset registry (`list`, `save`, `delete`) |
-| `write` | `research-write` | Generate/validate academic outputs (`matrix`, `table`, `manuscript`, `check`) |
-| `backup` | `research-backup` | Export a portable JSON snapshot of an entire project |
+When registered in Pluxa under the `research` slug, tools are exposed with the `research-` prefix:
 
-## Quick Start
+| Tool | Purpose |
+| :--- | :--- |
+| `find` | Search OpenAlex, Semantic Scholar, and arXiv, or resolve a DOI |
+| `ingest` | Ingest an arXiv paper, public PDF URL, or stored file into the knowledge base |
+| `papers` | List, inspect, review, or delete stored papers |
+| `kb` | Search ingested PDF chunks semantically or by keyword |
+| `refs` | Manage code, model, and dataset references |
+| `cite` | Export verified BibTeX for a paper, DOI, arXiv ID, or project |
+| `docs` | Fetch current library documentation via Context7 or PyPI |
+| `fetch` | Retrieve public web pages and documentation with SSRF protection |
+| `notes` | Read and write shared project notes and context |
+| `datasets` | Manage the research dataset catalog |
+| `write` | Generate literature matrices, tables, LaTeX manuscripts, or run syntax checks |
+| `backup` | Export a portable JSON snapshot of a project |
 
-1. Copy `.env.example` to `.env` and configure `HUB_TOKEN`, `POSTGRES_PASSWORD`, `AI_API_KEY`, and optionally `EXTENSION_MODE=research`.
-2. Start the server (`docker compose up -d` or `uvicorn hub.main:app --host 0.0.0.0 --port 8080`).
-3. Verify `GET /health` returns `"version": "0.3.0"` and `"mode": "research"`.
-4. Connect in **Pluxa Core → Integrations → MCP → Add → Pluxa Research** using `https://<your-host>/mcp` and your Bearer token.
-5. See [docs/setup.md](docs/setup.md), [docs/clients.md](docs/clients.md), and [docs/api.md](docs/api.md) for deployment details.
+## Management API
+
+Pluxa Core proxies authenticated Console requests to `/api/research/*` using the extension bearer token:
+
+- `GET /api/research/overview`
+- `GET / POST / DELETE /api/research/projects`
+- `GET / POST / PATCH / DELETE /api/research/papers`, `/papers/search`, `/papers/ingest`, `/papers/upload`, `/papers/{id}/bibtex`
+- `POST /api/research/kb/search`
+- `GET / POST / DELETE /api/research/refs`
+- `GET / POST / DELETE /api/research/datasets`
+- `GET / POST / PATCH / DELETE /api/research/notes`
+- `POST /api/research/write`
+
+## Deployment
+
+### With Pluxa Core
+
+```bash
+cp .env.example .env
+docker compose -f compose.pluxa.yml up -d --build
+```
+
+Attach the service in Pluxa Core under **Integrations → MCP** using `http://pluxa-research:8000/mcp` or `https://research.pluxa.tech/mcp` with your `HUB_TOKEN`.
+
+### Standalone
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+Verify with `GET /health`.
+
+## Development
+
+```bash
+pip install -r hub/requirements.txt
+python -m unittest discover -s tests -v
+```

@@ -1,0 +1,116 @@
+"""Unit tests for the /api/research/* REST management API and public status page."""
+
+from __future__ import annotations
+
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from hub.config import get_settings
+from hub.main import create_app
+
+
+class TestResearchApi(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app()
+        self.client = TestClient(self.app)
+        self.token = get_settings().hub_token
+        self.headers = {"Authorization": f"Bearer {self.token}"}
+
+    def test_public_health_and_status_page(self):
+        health = self.client.get("/health")
+        self.assertEqual(health.status_code, 200)
+        body = health.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["service"], "pluxa-research")
+        self.assertEqual(body["version"], "0.4.0")
+
+        root = self.client.get("/")
+        self.assertEqual(root.status_code, 200)
+        self.assertIn("Pluxa Research", root.text)
+        self.assertIn("Open in Pluxa Console", root.text)
+
+        dash = self.client.get("/dashboard", follow_redirects=False)
+        self.assertEqual(dash.status_code, 302)
+        self.assertEqual(dash.headers["location"], "/")
+
+    def test_research_api_requires_bearer_token(self):
+        res = self.client.get("/api/research/overview")
+        self.assertEqual(res.status_code, 401)
+
+    def test_overview_and_projects_crud(self):
+        fake_projects = [
+            {
+                "slug": "general",
+                "name": "General Workspace",
+                "category": "research",
+                "status": "active",
+                "description": "",
+                "tags": [],
+                "paper_count": 2,
+                "dataset_count": 1,
+                "note_count": 3,
+                "ref_count": 4,
+                "exp_count": 0,
+            }
+        ]
+        fake_counts = {"projects": 1, "papers": 2, "refs": 4, "notes": 3, "datasets": 1}
+        with (
+            patch("hub.research_api.db.list_projects", new=AsyncMock(return_value=fake_projects)),
+            patch("hub.research_api.db.get_overview_counts", new=AsyncMock(return_value=fake_counts)),
+            patch("hub.research_api.db.ensure_project", new=AsyncMock(return_value={"slug": "vision", "name": "Vision"})),
+        ):
+            ov = self.client.get("/api/research/overview", headers=self.headers)
+            self.assertEqual(ov.status_code, 200)
+            self.assertEqual(ov.json()["counts"]["papers"], 2)
+
+            created = self.client.post(
+                "/api/research/projects",
+                headers=self.headers,
+                json={"slug": "vision", "name": "Vision", "category": "ml"},
+            )
+            self.assertEqual(created.status_code, 200)
+            self.assertEqual(created.json()["project"]["slug"], "vision")
+
+        del_general = self.client.delete("/api/research/projects/general", headers=self.headers)
+        self.assertEqual(del_general.status_code, 400)
+
+    def test_papers_notes_refs_and_writer(self):
+        with (
+            patch("hub.research_api.db.list_papers", new=AsyncMock(return_value=[{"id": 1, "title": "TimesNet"}])),
+            patch("hub.research_api.db.save_note", new=AsyncMock(return_value={"id": 7, "title": "Plan", "content": "Run eval"})),
+            patch("hub.research_api.db.save_code_ref", new=AsyncMock(return_value={"id": 3, "title": "Repo", "repo_or_url": "owner/repo"})),
+            patch("hub.research_api.writer_svc.build_paper_matrix", new=AsyncMock(return_value={"project": "all", "count": 1, "format": "markdown", "table": "| ID | Paper |"})),
+        ):
+            papers = self.client.get("/api/research/papers?project=all", headers=self.headers)
+            self.assertEqual(papers.status_code, 200)
+            self.assertEqual(papers.json()["count"], 1)
+
+            note = self.client.post(
+                "/api/research/notes",
+                headers=self.headers,
+                json={"project": "general", "title": "Plan", "content": "Run eval"},
+            )
+            self.assertEqual(note.status_code, 200)
+            self.assertEqual(note.json()["note"]["id"], 7)
+
+            ref = self.client.post(
+                "/api/research/refs",
+                headers=self.headers,
+                json={"project": "general", "title": "Repo", "repo_or_url": "owner/repo", "kind": "github"},
+            )
+            self.assertEqual(ref.status_code, 200)
+            self.assertEqual(ref.json()["reference"]["id"], 3)
+
+            written = self.client.post(
+                "/api/research/write",
+                headers=self.headers,
+                json={"kind": "matrix", "project": "all", "fmt": "markdown"},
+            )
+            self.assertEqual(written.status_code, 200)
+            self.assertIn("| ID |", written.json()["content"])
+
+
+if __name__ == "__main__":
+    unittest.main()

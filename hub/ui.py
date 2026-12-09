@@ -1,4 +1,4 @@
-"""Zero-build lightweight HTML status dashboard served at GET /dashboard."""
+"""Minimal public status page at / and /dashboard linking into Pluxa Console."""
 
 from __future__ import annotations
 
@@ -6,156 +6,163 @@ import html
 from typing import Any
 
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
-from hub.db import db
+from hub.config import get_settings
 from hub.server import LOADED_PLUGINS
-from hub.services.ai import ai_client
 
-router = APIRouter(tags=["dashboard"])
+router = APIRouter(tags=["status"])
 
 
 def _esc(val: Any) -> str:
     return html.escape(str(val if val is not None else ""))
 
 
-@router.get("/dashboard", response_class=HTMLResponse)
-async def render_dashboard() -> HTMLResponse:
-    """Render a single-page read-only overview of nodes, LLMs, projects, datasets, experiments, and notes."""
-    projects = await db.list_projects()
-    nodes = await db.list_nodes()
-    datasets = await db.list_datasets()
-    exps = await db.list_experiments("all", limit=15)
-    papers = await db.list_papers("all", limit=10)
-    provs = await ai_client.get_providers()
-    plugins = LOADED_PLUGINS
+@router.get("/dashboard")
+async def redirect_dashboard() -> RedirectResponse:
+    """Redirect legacy /dashboard visits to the minimal status landing page."""
+    return RedirectResponse(url="/", status_code=302)
 
-    llm_rows = "".join(
-        f"<tr><td><b>{_esc(name)}</b></td><td><code>{_esc(p['default_model'])}</code></td>"
-        f"<td><code>{_esc(p.get('embed_model') or '-')}</code></td>"
-        f"<td><code>{_esc(p['api_key_env'])}</code></td>"
-        f"<td><span class='badge {'online' if p.get('has_key') else 'offline'}'>"
-        f"{'active' if p.get('has_key') else 'no key'}</span></td></tr>"
-        for name, p in provs.items()
-    )
 
-    node_rows = "".join(
-        f"<tr><td><b>{_esc(n['name'])}</b></td><td>{_esc(n['kind'])}</td>"
-        f"<td><span class='badge {_esc(n['status'])}'>{_esc(n['status'])}</span></td>"
-        f"<td><code>{_esc(n.get('capabilities', {}))}</code></td></tr>"
-        for n in nodes
-    ) or "<tr><td colspan='4'>No worker heartbeats yet</td></tr>"
-
-    proj_rows = "".join(
-        f"<tr><td><code>{_esc(p['slug'])}</code></td><td>{_esc(p['name'])}</td>"
-        f"<td>{_esc(p['category'])}</td><td><span class='badge {_esc(p['status'])}'>{_esc(p['status'])}</span></td>"
-        f"<td>{p['paper_count']}</td><td>{p['dataset_count']}</td><td>{p['exp_count']}</td><td>{p['note_count']}</td></tr>"
-        for p in projects
-    )
-
-    ds_rows = "".join(
-        f"<tr><td><code>{_esc(d['slug'])}</code></td><td>{_esc(d['project_slug'])}</td>"
-        f"<td><span class='badge'>{_esc(d['location'])}</span></td>"
-        f"<td><code>{_esc(d['kaggle_ref'] or d['mount_path'])}</code></td>"
-        f"<td>{_esc(d['format'])}</td><td>{_esc(d['num_samples'])}</td></tr>"
-        for d in datasets
-    ) or "<tr><td colspan='6'>No datasets registered yet</td></tr>"
-
-    exp_rows = "".join(
-        f"<tr><td><code>{_esc(e['id'])}</code></td><td>{_esc(e['project_slug'])}</td>"
-        f"<td>{_esc(e['name'])}</td><td>{_esc(e['target_node'])}</td>"
-        f"<td><code>{_esc(e.get('dataset_slug') or '-')}</code></td>"
-        f"<td><span class='badge {_esc(e['status'])}'>{_esc(e['status'])}</span></td>"
-        f"<td><code>{_esc(e.get('metrics', {}))}</code></td></tr>"
-        for e in exps
-    ) or "<tr><td colspan='7'>No experiments queued yet</td></tr>"
-
-    paper_rows = "".join(
-        f"<tr><td>{p['id']}</td><td><code>{_esc(p['project_slug'])}</code></td>"
-        f"<td>{_esc(p['title'])} ({_esc(p.get('year') or 'n.d.')})</td>"
-        f"<td>{_esc(p.get('method') or '-')}</td><td>{_esc(p.get('dataset_used') or '-')}</td>"
-        f"<td>{_esc(p.get('key_metrics') or '-')}</td></tr>"
-        for p in papers
-    ) or "<tr><td colspan='6'>No papers ingested yet</td></tr>"
+@router.get("/", response_class=HTMLResponse)
+async def render_status() -> HTMLResponse:
+    """Render a minimal status card linking directly to Pluxa Console."""
+    settings = get_settings()
+    console_url = _esc(settings.pluxa_console_url)
+    mode = _esc(settings.extension_mode)
+    plugins = ", ".join(LOADED_PLUGINS) or "none"
 
     page = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MCP Hub Dashboard</title>
+<title>Pluxa Research</title>
 <style>
-  :root {{ --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --border: #334155; }}
-  body {{ font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 24px; }}
-  h1, h2 {{ margin-top: 0; }}
-  .header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }}
-  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; margin-bottom: 20px; }}
-  .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; overflow-x: auto; }}
-  table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
-  th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }}
-  th {{ color: var(--muted); font-weight: 600; }}
-  code {{ background: #0b1120; padding: 2px 6px; border-radius: 4px; color: var(--accent); font-size: 12px; }}
-  .badge {{ padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #334155; }}
-  .online, .active, .completed {{ background: #065f46; color: #6ee7b7; }}
-  .queued, .running {{ background: #1e3a8a; color: #93c5fd; }}
-  .offline, .failed, .archived {{ background: #7f1d1d; color: #fca5a5; }}
+  :root {{
+    --bg: #0a0a0c;
+    --surface: #121216;
+    --border: rgba(255, 255, 255, 0.09);
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --accent: #f4f4f5;
+    --emerald: #34d399;
+  }}
+  @media (prefers-color-scheme: light) {{
+    :root {{
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --border: rgba(15, 23, 42, 0.1);
+      --text: #0f172a;
+      --muted: #52525b;
+      --accent: #0f172a;
+      --emerald: #059669;
+    }}
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }}
+  .card {{
+    width: 100%;
+    max-width: 440px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 28px;
+  }}
+  .top {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }}
+  h1 {{
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }}
+  .status {{
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--emerald);
+    font-weight: 500;
+  }}
+  .dot {{
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--emerald);
+  }}
+  p {{
+    margin: 0 0 20px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--muted);
+  }}
+  .meta {{
+    display: grid;
+    gap: 10px;
+    padding: 14px 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 20px;
+    font-size: 12.5px;
+  }}
+  .row {{
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+  }}
+  .label {{ color: var(--muted); }}
+  code {{
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    color: var(--text);
+  }}
+  .btn {{
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 38px;
+    border-radius: 9px;
+    background: var(--accent);
+    color: var(--bg);
+    text-decoration: none;
+    font-size: 13.5px;
+    font-weight: 500;
+    transition: opacity 0.15s ease;
+  }}
+  .btn:hover {{ opacity: 0.88; }}
 </style>
 </head>
 <body>
-  <div class="header">
-    <div>
-      <h1>MCP Hub — Research & Compute Overview</h1>
-      <div style="color: var(--muted); font-size: 13px;">Loaded plugin modules: <code>{", ".join(plugins)}</code></div>
+  <main class="card">
+    <div class="top">
+      <h1>Pluxa Research</h1>
+      <span class="status"><span class="dot"></span>Online</span>
     </div>
-  </div>
-
-  <div class="card">
-    <h2>Compute Nodes (Tailscale & Kaggle)</h2>
-    <table>
-      <thead><tr><th>Node</th><th>Kind</th><th>Status</th><th>Capabilities</th></tr></thead>
-      <tbody>{node_rows}</tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h2>Multi-LLM Router (Qwen, DeepSeek, Baidu, Weixin, Gemini, OpenAI)</h2>
-    <table>
-      <thead><tr><th>Provider</th><th>Chat Model</th><th>Embed Model</th><th>Env Key</th><th>Status</th></tr></thead>
-      <tbody>{llm_rows}</tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h2>Projects by Category</h2>
-    <table>
-      <thead><tr><th>Slug</th><th>Name</th><th>Category</th><th>Status</th><th>Papers</th><th>Datasets</th><th>Experiments</th><th>Notes</th></tr></thead>
-      <tbody>{proj_rows}</tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h2>Dataset Registry (Kaggle / PC / Mac)</h2>
-    <table>
-      <thead><tr><th>Slug</th><th>Project</th><th>Location</th><th>Kaggle Ref / Mount Path</th><th>Format</th><th>Samples</th></tr></thead>
-      <tbody>{ds_rows}</tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h2>Recent Experiments</h2>
-    <table>
-      <thead><tr><th>ID</th><th>Project</th><th>Name</th><th>Node</th><th>Dataset</th><th>Status</th><th>Metrics</th></tr></thead>
-      <tbody>{exp_rows}</tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h2>Recent Papers & Review Matrix</h2>
-    <table>
-      <thead><tr><th>ID</th><th>Project</th><th>Title (Year)</th><th>Method</th><th>Dataset</th><th>Key Metrics</th></tr></thead>
-      <tbody>{paper_rows}</tbody>
-    </table>
-  </div>
+    <p>Research MCP service for papers, knowledge base, references, shared notes, and academic writing. Managed through Pluxa Console.</p>
+    <div class="meta">
+      <div class="row"><span class="label">MCP endpoint</span><code>/mcp</code></div>
+      <div class="row"><span class="label">Mode</span><code>{mode}</code></div>
+      <div class="row"><span class="label">Modules</span><code>{_esc(plugins)}</code></div>
+    </div>
+    <a class="btn" href="{console_url}">Open in Pluxa Console</a>
+  </main>
 </body>
 </html>"""
     return HTMLResponse(content=page)

@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     # - enabled_plugins="research,web,writer,memory": explicit comma-separated override
     extension_mode: str = "research"
     enabled_plugins: str = ""
+    pluxa_console_url: str = "https://pluxa.tech/console?tab=research"
 
     # Database
     database_url: str = "postgresql://pluxa:change-me-db-password@db:5432/research"
