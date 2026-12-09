@@ -1,60 +1,37 @@
-# mcp-hub
+# Pluxa Research MCP (`v0.3.0`)
 
-A unified **MCP (Model Context Protocol) Hub** running 24/7 on **Oracle Cloud**, connecting your **Office PC (Windows 11)** and **Kaggle GPU** into one shared AI research and ML infrastructure — with zero local LLM maintenance.
+Official **Research Domain Hub** MCP extension for **Pluxa Core** (and standalone MCP clients).  
+Instead of spinning up separate MCP servers for arXiv, OpenAlex, Semantic Scholar, CrossRef, Context7, PDF RAG, and BibTeX, **Pluxa Research** aggregates mature upstream research APIs behind **1 unified Streamable HTTP MCP endpoint (`/mcp`)** with **12 concise, single-word tools**.
 
-Every AI client — **Claude Desktop, Antigravity, ChatGPT, CodeBuddy, WorkBuddy, Qwen** (whether on your Office PC or on your Mac mini when traveling) — connects to the same remote MCP endpoint, shares the same project memory, and processes PDFs, embeddings, and experiments centrally.
+## Flexible Extension Modes
 
-## Architecture
+- `EXTENSION_MODE=research` *(default)* — loads only the research domain plugins (`research`, `web`, `memory`, `dataset`, `writer`, `prompts`) so Pluxa Core owns machines, files, GitHub, and Kaggle compute without overlap.
+- `EXTENSION_MODE=full` — loads all legacy standalone modules (`ai`, `exp`, `kaggle`, `agent`, `notify`, plus research).
+- `ENABLED_PLUGINS=research,web,memory` — explicit comma-separated allowlist for custom deployments.
 
-```text
-  [Claude Desktop] [Antigravity] [ChatGPT] [CodeBuddy] [WorkBuddy] [Qwen]
-  (Installed on your Office PC Win 11 & Mac mini M4 for mobile/remote work)
-         \               |           |           |           |        /
-          +--------------+-----------+-----------+-----------+-------+
-                                     |  MCP Streamable HTTP (HTTPS + Bearer Token)
-                                     v
-          +----------------------------------------------------------+
-          |            1. Oracle Cloud (hub/ + infra/)               |
-          |  - Caddy HTTPS Reverse Proxy                             |
-          |  - Unified MCP Server (/mcp) + Web Dashboard (/dashboard)|
-          |  - Built-in PDF Extractor & Chunker (pypdf)              |
-          |  - Cloud AI & Embedding API (OpenAI / Gemini / Qwen API) |
-          |  - Experiment Orchestrator API (/api)                    |
-          |  - PostgreSQL + pgvector + Hybrid Storage (Local / S3)   |
-          +----------------------------------------------------------+
-                         /                              \
-       HTTPS / Tailscale/                                \ HTTPS + Kaggle API
-                       v                                  v
-            +--------------------+              +--------------------+
-            | 2. Office PC Win11 |              |   3. Kaggle GPU    |
-            | (pc/)              |              | (kaggle/)          |
-            | - Always-on worker |              | - Kaggle Datasets  |
-            | - Local Python/ML  |              | - template.ipynb   |
-            | - Local Datasets   |              | - Heavy GPU Train  |
-            +--------------------+              +--------------------+
-```
+## Concise Single-Word MCP Tools (`research` mode)
 
-## Project Layout
+When attached to Pluxa Core with slug `research`, each tool is exposed as `research-<tool>`:
 
-```text
-mcp-hub/
-├── README.md
-├── .env.example
-├── docker-compose.yml
-├── pyproject.toml
-├── infra/          # Dockerfile, Caddyfile, init.sql (PostgreSQL + pgvector)
-├── hub/            # Oracle Cloud unified MCP server + Orchestrator API + Dashboard
-│   ├── services/   # ai, exp, kaggle, memory, notify, papers, pdf, rag, writer
-│   └── tools/      # ai, dataset, exp, kaggle, memory, notify, prompts, research, writer
-├── pc/             # Windows 11 experiment worker daemon
-├── kaggle/         # Kaggle GPU pull-based runner & template notebook
-├── docs/           # setup.md, clients.md, api.md
-└── tests/          # Unit tests
-```
+| Tool | Public name in Pluxa | Purpose |
+| :--- | :--- | :--- |
+| `find` | `research-find` | Search papers across OpenAlex + Semantic Scholar + arXiv (deduplicated) or verify a DOI via CrossRef |
+| `ingest` | `research-ingest` | Auto-ingest an arXiv ID/URL, public PDF URL, or storage key into PostgreSQL + `pgvector` RAG |
+| `papers` | `research-papers` | Manage stored papers (`list`, `get`, `review`, `delete`) |
+| `kb` | `research-kb` | Semantic RAG search over ingested PDFs |
+| `refs` | `research-refs` | Save/list/delete verified code, model, and dataset references linked to papers & projects |
+| `cite` | `research-cite` | Export verified BibTeX for a `paper_id`, `doi`, `arxiv_id`, or whole `project` |
+| `docs` | `research-docs` | Query up-to-date library/framework docs (Context7 / PyPI) |
+| `fetch` | `research-fetch` | Fetch public documentation pages or JSON APIs (with SSRF guard) |
+| `notes` | `research-notes` | Persistent cross-client research notes & project context (`context`, `save`, `list`, `delete`) |
+| `datasets` | `research-datasets` | Manage research dataset registry (`list`, `save`, `delete`) |
+| `write` | `research-write` | Generate/validate academic outputs (`matrix`, `table`, `manuscript`, `check`) |
+| `backup` | `research-backup` | Export a portable JSON snapshot of an entire project |
 
 ## Quick Start
 
-1. Copy `.env.example` to `.env` on Oracle Cloud and set `HUB_TOKEN`, `WORKER_TOKEN`, `POSTGRES_PASSWORD`, and `AI_API_KEY`.
-2. Follow [docs/setup.md](docs/setup.md) to deploy on Oracle Cloud, Office PC (Windows 11), and Kaggle.
-3. Connect all your AI clients on Windows 11 and Mac mini using [docs/clients.md](docs/clients.md).
-4. Explore every MCP tool and REST endpoint in [docs/api.md](docs/api.md).
+1. Copy `.env.example` to `.env` and configure `HUB_TOKEN`, `POSTGRES_PASSWORD`, `AI_API_KEY`, and optionally `EXTENSION_MODE=research`.
+2. Start the server (`docker compose up -d` or `uvicorn hub.main:app --host 0.0.0.0 --port 8080`).
+3. Verify `GET /health` returns `"version": "0.3.0"` and `"mode": "research"`.
+4. Connect in **Pluxa Core → Integrations → MCP → Add → Pluxa Research** using `https://<your-host>/mcp` and your Bearer token.
+5. See [docs/setup.md](docs/setup.md), [docs/clients.md](docs/clients.md), and [docs/api.md](docs/api.md) for deployment details.

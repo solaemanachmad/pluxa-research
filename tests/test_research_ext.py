@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 
-from hub.server import RESEARCH_EXTENSION_PLUGINS, resolve_plugin_names
+from hub.server import RESEARCH_EXTENSION_PLUGINS, build_mcp, resolve_plugin_names
 from hub.services.net import validate_public_url
 from hub.services.papers import (
     deduplicate_papers,
@@ -90,6 +91,27 @@ class TestResearchExtension(unittest.TestCase):
         self.assertIn("Ashish Vaswani and Noam Shazeer", bib)
         self.assertIn("journal = {NeurIPS}", bib)
         self.assertIn("eprint = {1706.03762}", bib)
+
+    def test_research_mode_registers_concise_single_word_tools(self):
+        mcp_instance = build_mcp()
+        tools = asyncio.run(mcp_instance.list_tools())
+        names = sorted(t.name for t in tools)
+        expected = [
+            "backup",
+            "cite",
+            "datasets",
+            "docs",
+            "fetch",
+            "find",
+            "ingest",
+            "kb",
+            "notes",
+            "papers",
+            "refs",
+            "write",
+        ]
+        self.assertEqual(names, expected)
+        self.assertTrue(all("_" not in name for name in names))
 
 
 if __name__ == "__main__":

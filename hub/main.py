@@ -30,7 +30,7 @@ async def lifespan(_app: FastAPI):
 def create_app() -> FastAPI:
     application = FastAPI(
         title="Pluxa Research MCP",
-        version="0.2.0",
+        version="0.3.0",
         lifespan=lifespan,
     )
     application.add_middleware(TokenMiddleware)
@@ -41,6 +41,7 @@ def create_app() -> FastAPI:
         return {
             "status": "ok",
             "service": "pluxa-research",
+            "version": "0.3.0",
             "mode": settings.extension_mode,
             "plugins": list(LOADED_PLUGINS),
         }

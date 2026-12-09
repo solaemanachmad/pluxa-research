@@ -1,7 +1,7 @@
 [project]
-name = "mcp-hub"
-version = "0.1.0"
-description = "Unified multi-node MCP Hub for research, local AI, and distributed ML experiments."
+name = "pluxa-research"
+version = "0.3.0"
+description = "Official Pluxa Research MCP extension — unified research domain hub for papers, RAG, code references, citations, and academic writing."
 requires-python = ">=3.10"
 dependencies = [
     "asyncpg>=0.29.0",
