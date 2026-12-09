@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     enabled_plugins: str = ""
 
     # Database
-    database_url: str = "postgresql://mcphub:change-me-db-password@db:5432/mcphub"
+    database_url: str = "postgresql://pluxa:change-me-db-password@db:5432/research"
     embedding_dim: int = 768
 
     # Hybrid storage ("local" or "s3")

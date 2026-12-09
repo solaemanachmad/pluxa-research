@@ -13,7 +13,7 @@ def register(mcp: FastMCP) -> None:
     """Register reusable MCP prompts and project backup/export tools."""
 
     @mcp.prompt()
-    def lit_review(project: str = "eye_movement", topic: str = "CNN and Multi-Head Attention") -> str:
+    def review(project: str = "general", topic: str = "literature review") -> str:
         """Standard workflow prompt for conducting a token-efficient literature review."""
         return (
             f"We are working on project '{project}' focusing on '{topic}'.\n"
@@ -24,7 +24,7 @@ def register(mcp: FastMCP) -> None:
         )
 
     @mcp.prompt()
-    def ai_handoff(project: str = "general", current_ai: str = "claude") -> str:
+    def handoff(project: str = "general", current_ai: str = "claude") -> str:
         """Prompt to save a structured session checkpoint before switching to another AI client."""
         return (
             f"Before ending this session on {current_ai}, call `notes(action='save', project='{project}', author_ai='{current_ai}', ...)` summarizing:\n"

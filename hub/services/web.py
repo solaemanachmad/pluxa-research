@@ -50,7 +50,7 @@ async def fetch_page(url: str, max_chars: int = 8000) -> dict[str, Any]:
 async def search_docs(library: str, topic: str = "", max_chars: int = 6000) -> dict[str, Any]:
     """Fetch up-to-date library documentation via Context7 API with PyPI metadata fallback."""
     clean_lib = library.strip().lower()
-    headers = {"User-Agent": "mcp-hub/0.1"}
+    headers = {"User-Agent": "pluxa-research/0.3"}
 
     # 1. Try Context7 public search + llms.txt endpoint
     try:

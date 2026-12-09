@@ -8,14 +8,14 @@ services:
     container_name: pluxa-research-db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-mcphub}
-      POSTGRES_USER: ${POSTGRES_USER:-mcphub}
+      POSTGRES_DB: ${POSTGRES_DB:-research}
+      POSTGRES_USER: ${POSTGRES_USER:-pluxa}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-db-password}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mcphub} -d ${POSTGRES_DB:-mcphub}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pluxa} -d ${POSTGRES_DB:-research}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -33,7 +33,7 @@ services:
         required: false
     environment:
       EXTENSION_MODE: ${EXTENSION_MODE:-research}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-mcphub}:${POSTGRES_PASSWORD:-change-me-db-password}@db:5432/${POSTGRES_DB:-mcphub}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pluxa}:${POSTGRES_PASSWORD:-change-me-db-password}@db:5432/${POSTGRES_DB:-research}
     depends_on:
       db:
         condition: service_healthy
