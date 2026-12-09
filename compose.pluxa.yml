@@ -1,0 +1,55 @@
+# Run Pluxa Research behind Pluxa Core's unified Caddy reverse proxy (pluxa-net).
+# Usage on Oracle Production (after Pluxa Core is up and created network 'pluxa-net'):
+#   docker compose -f compose.pluxa.yml up -d --build
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: pluxa-research-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mcphub}
+      POSTGRES_USER: ${POSTGRES_USER:-mcphub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-db-password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mcphub} -d ${POSTGRES_DB:-mcphub}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - research-internal
+
+  hub:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile
+    container_name: pluxa-research
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      EXTENSION_MODE: ${EXTENSION_MODE:-research}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mcphub}:${POSTGRES_PASSWORD:-change-me-db-password}@db:5432/${POSTGRES_DB:-mcphub}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - files:/data/files
+    expose:
+      - "8000"
+    networks:
+      - research-internal
+      - pluxa-net
+
+networks:
+  research-internal:
+  pluxa-net:
+    external: true
+
+volumes:
+  pgdata:
+  files:
