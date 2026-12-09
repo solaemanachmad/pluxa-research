@@ -8,8 +8,10 @@ from typing import Any
 import httpx
 
 from hub.db import Database, db as default_db
+from hub.services import papers as paper_svc
 from hub.services import pdf as pdf_svc
 from hub.services.ai import AIClient, ai_client as default_ai
+from hub.services.net import validate_public_url
 from hub.storage import StorageBackend, build_storage
 
 
@@ -28,20 +30,22 @@ async def ingest_pdf(
     ai: AIClient | None = None,
     storage: StorageBackend | None = None,
 ) -> dict[str, Any]:
-    """Download/load a PDF, extract chunks directly on Oracle Cloud, embed/summarize via API, and save to DB."""
+    """Download/load a PDF, extract chunks directly, embed/summarize via API, and save to DB."""
     repo = database or default_db
     api = ai or default_ai
     store = storage or build_storage()
 
     if pdf_url_or_key.startswith(("http://", "https://")):
+        safe_url = validate_public_url(pdf_url_or_key)
         async with httpx.AsyncClient(timeout=45.0, follow_redirects=True) as client:
-            resp = await client.get(pdf_url_or_key)
+            resp = await client.get(safe_url)
             resp.raise_for_status()
+            validate_public_url(str(resp.url))
             pdf_bytes = resp.content
         digest = hashlib.sha256(pdf_bytes).hexdigest()[:12]
         storage_key = f"papers/{project}/{digest}.pdf"
         store.save(storage_key, pdf_bytes)
-        source_url = pdf_url_or_key
+        source_url = safe_url
     else:
         storage_key = pdf_url_or_key
         pdf_bytes = store.load(storage_key)
@@ -94,6 +98,39 @@ async def ingest_pdf(
         "processed_by": processed_by,
         "summary": summary,
     }
+
+
+async def ingest_arxiv(
+    project: str,
+    arxiv_id: str,
+    method: str = "",
+    dataset_used: str = "",
+    key_metrics: str = "",
+    limitations: str = "",
+    database: Database | None = None,
+    ai: AIClient | None = None,
+    storage: StorageBackend | None = None,
+) -> dict[str, Any]:
+    """Fetch arXiv metadata + PDF in one step and ingest into the project knowledge base."""
+    meta = await paper_svc.fetch_arxiv_metadata(arxiv_id)
+    result = await ingest_pdf(
+        project=project,
+        title=meta["title"],
+        pdf_url_or_key=meta["pdf_url"],
+        doi=meta.get("doi", ""),
+        authors=meta.get("authors", ""),
+        year=meta.get("year"),
+        method=method,
+        dataset_used=dataset_used,
+        key_metrics=key_metrics,
+        limitations=limitations,
+        database=database,
+        ai=ai,
+        storage=storage,
+    )
+    result["arxiv_id"] = meta["arxiv_id"]
+    result["pdf_url"] = meta["pdf_url"]
+    return result
 
 
 async def search_kb(

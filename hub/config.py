@@ -20,8 +20,15 @@ class Settings(BaseSettings):
     hub_token: str = "change-me-hub-token"
     worker_token: str = "change-me-worker-token"
 
+    # Extension plugin flexibility:
+    # - extension_mode="research": loads pure Research MCP plugins (avoids duplicating Pluxa Core Compute/Machines)
+    # - extension_mode="full": loads all legacy standalone plugins
+    # - enabled_plugins="research,web,writer,memory": explicit comma-separated override
+    extension_mode: str = "research"
+    enabled_plugins: str = ""
+
     # Database
-    database_url: str = "postgresql://mcphub:change-me-db-password@db:5432/mcphub"
+    database_url: str = "postgresql://pluxa:change-me-db-password@db:5432/research"
     embedding_dim: int = 768
 
     # Hybrid storage ("local" or "s3")

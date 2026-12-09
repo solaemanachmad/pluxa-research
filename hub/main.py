@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
+from typing import Any
+
 from fastapi import FastAPI
 
 from hub.api import router as api_router
 from hub.auth import TokenMiddleware
+from hub.config import get_settings
 from hub.db import db
-from hub.server import mcp
+from hub.server import LOADED_PLUGINS, mcp
 from hub.ui import router as ui_router
 
 # Initialize streamable HTTP sub-app before lifespan starts
@@ -26,15 +29,22 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     application = FastAPI(
-        title="MCP Hub",
-        version="0.1.0",
+        title="Pluxa Research MCP",
+        version="0.3.0",
         lifespan=lifespan,
     )
     application.add_middleware(TokenMiddleware)
 
     @application.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok", "service": "mcp-hub"}
+    async def health() -> dict[str, Any]:
+        settings = get_settings()
+        return {
+            "status": "ok",
+            "service": "pluxa-research",
+            "version": "0.3.0",
+            "mode": settings.extension_mode,
+            "plugins": list(LOADED_PLUGINS),
+        }
 
     application.include_router(api_router)
     application.include_router(ui_router)

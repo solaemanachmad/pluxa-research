@@ -1,4 +1,4 @@
-"""Academic Writer MCP tools: Literature Review Matrix, BibTeX export, and LaTeX/Markdown tables."""
+"""Academic Writer MCP tool: literature matrix, experiment tables, and LaTeX manuscripts."""
 
 from __future__ import annotations
 
@@ -6,79 +6,44 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from hub.db import db
 from hub.services import writer as writer_svc
 
 
 def register(mcp: FastMCP) -> None:
-    """Attach academic writing and literature matrix tools to FastMCP."""
+    """Attach the unified academic writer tool to FastMCP."""
 
     @mcp.tool()
-    async def update_review(
-        paper_id: int,
-        method: str = "",
-        dataset_used: str = "",
-        key_metrics: str = "",
-        limitations: str = "",
-    ) -> dict[str, Any]:
-        """Update structured Literature Review Matrix columns for an ingested paper."""
-        updated = await db.update_paper_review(
-            paper_id=paper_id,
-            method=method,
-            dataset_used=dataset_used,
-            key_metrics=key_metrics,
-            limitations=limitations,
-        )
-        if not updated:
-            return {"error": f"Paper ID {paper_id} not found."}
-        return updated
-
-    @mcp.tool()
-    async def paper_matrix(project: str, fmt: str = "markdown") -> dict[str, Any]:
-        """Generate a Literature Review Matrix comparing papers (Method, Dataset, Metrics, Research Gap).
-
-        Args:
-            project: Project slug (or 'all').
-            fmt: 'markdown' or 'latex'.
-        """
-        return await writer_svc.build_paper_matrix(project=project, fmt=fmt)
-
-    @mcp.tool()
-    async def export_bibtex(project: str) -> dict[str, Any]:
-        """Export standard BibTeX (.bib) citations for all papers in a project."""
-        return await writer_svc.export_bibtex(project=project)
-
-    @mcp.tool()
-    async def exp_table(
-        project: str,
-        metrics: list[str] | None = None,
-        fmt: str = "latex",
-        caption: str = "Experimental Results Comparison",
-    ) -> dict[str, Any]:
-        """Generate a publication-ready LaTeX (booktabs) or Markdown table comparing project experiments."""
-        return await writer_svc.build_exp_table(
-            project=project,
-            metrics=metrics,
-            fmt=fmt,
-            caption=caption,
-        )
-
-    @mcp.tool()
-    async def latex_manuscript(
-        project: str,
+    async def write(
+        kind: str = "matrix",
+        project: str = "general",
+        fmt: str = "markdown",
         template: str = "ieee",
         title: str = "",
         authors: str = "Author Name",
+        metrics: list[str] | None = None,
+        caption: str = "Experimental Results Comparison",
+        tex_source: str = "",
     ) -> dict[str, Any]:
-        """Generate a complete LaTeX paper skeleton ('ieee', 'springer', 'elsevier') pre-filled with your Literature Review Matrix, Experiment Results Table, and BibTeX."""
-        return await writer_svc.build_latex_manuscript(
-            project=project,
-            template=template,
-            title=title,
-            authors=authors,
-        )
-
-    @mcp.tool()
-    async def latex_check(tex_source: str) -> dict[str, Any]:
-        """Validate LaTeX code for unclosed environments (\\begin/\\end) and unbalanced braces."""
-        return writer_svc.check_latex(tex_source)
+        """Generate or validate academic outputs. kind: 'matrix' (literature review) | 'table' (experiment comparison) | 'manuscript' (IEEE/Springer/Elsevier LaTeX) | 'check' (validate LaTeX)."""
+        target = (kind or "matrix").strip().lower()
+        if target == "matrix":
+            return await writer_svc.build_paper_matrix(project=project, fmt=fmt)
+        if target == "table":
+            return await writer_svc.build_exp_table(
+                project=project,
+                metrics=metrics,
+                fmt=fmt if fmt in ("latex", "markdown") else "latex",
+                caption=caption,
+            )
+        if target == "manuscript":
+            return await writer_svc.build_latex_manuscript(
+                project=project,
+                template=template,
+                title=title,
+                authors=authors,
+            )
+        if target == "check":
+            if not tex_source.strip():
+                return {"error": "Provide 'tex_source' when kind='check'."}
+            return writer_svc.check_latex(tex_source)
+        return {"error": f"Unsupported kind '{kind}'. Use matrix, table, manuscript, or check."}

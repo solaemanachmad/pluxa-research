@@ -45,6 +45,25 @@ class Database:
             min_size=1,
             max_size=10,
         )
+        await self.pool.execute(
+            """
+            CREATE TABLE IF NOT EXISTS code_references (
+                id SERIAL PRIMARY KEY,
+                project_slug TEXT NOT NULL REFERENCES projects(slug) ON DELETE CASCADE,
+                paper_id INT REFERENCES papers(id) ON DELETE SET NULL,
+                kind TEXT NOT NULL DEFAULT 'github',
+                title TEXT NOT NULL,
+                repo_or_url TEXT NOT NULL,
+                git_ref TEXT DEFAULT '',
+                file_path TEXT DEFAULT '',
+                notes TEXT DEFAULT '',
+                tags TEXT[] DEFAULT '{}',
+                created_at TIMESTAMPTZ DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_code_refs_project ON code_references(project_slug, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_code_refs_paper ON code_references(paper_id);
+            """
+        )
 
     async def close(self) -> None:
         if self.pool is not None:
@@ -263,6 +282,83 @@ class Database:
     async def delete_paper(self, paper_id: int) -> bool:
         pool = self._require_pool()
         res = await pool.execute("DELETE FROM papers WHERE id = $1", paper_id)
+        return res.endswith("1")
+
+    # ------------------------------------------------------------------
+    # Code References (Paper <-> GitHub / HuggingFace / Docs)
+    # ------------------------------------------------------------------
+
+    async def save_code_ref(
+        self,
+        project_slug: str,
+        title: str,
+        repo_or_url: str,
+        kind: str = "github",
+        git_ref: str = "",
+        file_path: str = "",
+        paper_id: int | None = None,
+        notes: str = "",
+        tags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        proj = await self.ensure_project(project_slug)
+        pool = self._require_pool()
+        clean_kind = (kind or "github").strip().lower() or "github"
+        row = await pool.fetchrow(
+            """
+            INSERT INTO code_references (
+                project_slug, paper_id, kind, title, repo_or_url, git_ref, file_path, notes, tags
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            RETURNING id, project_slug, paper_id, kind, title, repo_or_url,
+                      git_ref, file_path, notes, tags, created_at
+            """,
+            proj["slug"],
+            paper_id,
+            clean_kind,
+            title.strip(),
+            repo_or_url.strip(),
+            (git_ref or "").strip(),
+            (file_path or "").strip(),
+            (notes or "").strip(),
+            tags or [],
+        )
+        return dict(row)
+
+    async def list_code_refs(
+        self,
+        project_slug: str = "all",
+        kind: str = "",
+        query_text: str = "",
+        paper_id: int | None = None,
+        limit: int = 30,
+    ) -> list[dict[str, Any]]:
+        pool = self._require_pool()
+        q = f"%{(query_text or '').strip()}%"
+        rows = await pool.fetch(
+            """
+            SELECT c.id, c.project_slug, c.paper_id, p.title AS paper_title,
+                   c.kind, c.title, c.repo_or_url, c.git_ref, c.file_path,
+                   c.notes, c.tags, c.created_at
+            FROM code_references c
+            LEFT JOIN papers p ON p.id = c.paper_id
+            WHERE ($1 = 'all' OR c.project_slug = $1)
+              AND ($2 = '' OR c.kind = $2)
+              AND ($3::int IS NULL OR c.paper_id = $3)
+              AND ($4 = '%%' OR c.title ILIKE $4 OR c.repo_or_url ILIKE $4 OR c.notes ILIKE $4)
+            ORDER BY c.created_at DESC, c.id DESC
+            LIMIT $5
+            """,
+            project_slug,
+            (kind or "").strip().lower(),
+            paper_id,
+            q,
+            max(1, min(limit, 100)),
+        )
+        return [dict(r) for r in rows]
+
+    async def delete_code_ref(self, ref_id: int) -> bool:
+        pool = self._require_pool()
+        res = await pool.execute("DELETE FROM code_references WHERE id = $1", ref_id)
         return res.endswith("1")
 
     # ------------------------------------------------------------------

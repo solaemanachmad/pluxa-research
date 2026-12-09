@@ -14,48 +14,43 @@ def register(mcp: FastMCP) -> None:
     """Attach shared memory and project categorization tools to FastMCP."""
 
     @mcp.tool()
-    async def create_project(
-        slug: str,
-        name: str,
-        category: str = "research",
-        status: str = "active",
+    async def notes(
+        action: str = "context",
+        project: str = "general",
+        title: str = "",
+        content: str = "",
+        author_ai: str = "unknown",
+        name: str = "",
+        category: str = "",
+        status: str = "",
         description: str = "",
         tags: list[str] | None = None,
+        limit: int = 8,
     ) -> dict[str, Any]:
-        """Create or update a project with category ('research', 'ml', 'software', 'teaching') and status ('active', 'paused', 'completed', 'archived')."""
-        return await db.ensure_project(
-            slug=slug,
-            name=name,
-            category=category,
-            status=status,
-            description=description,
-            tags=tags or [],
-        )
-
-    @mcp.tool()
-    async def list_projects(category: str = "", status: str = "") -> dict[str, Any]:
-        """List projects optionally filtered by category ('research', 'ml', 'software', 'teaching') and status ('active', 'archived')."""
-        projects = await db.list_projects(category=category, status=status)
-        return {"count": len(projects), "projects": projects}
-
-    @mcp.tool()
-    async def save_note(
-        project: str,
-        title: str,
-        content: str,
-        author_ai: str = "unknown",
-        tags: list[str] | None = None,
-    ) -> dict[str, Any]:
-        """Save a shared note or decision so any other AI client can resume seamlessly."""
-        return await db.save_note(
-            project_slug=project,
-            title=title,
-            content=content,
-            author_ai=author_ai,
-            tags=tags or [],
-        )
-
-    @mcp.tool()
-    async def get_context(project: str = "general", limit: int = 8) -> dict[str, Any]:
-        """Get a compact project briefing (latest notes, paper count, recent experiments)."""
-        return await mem_svc.get_context(project=project, limit=limit)
+        """Manage shared project memory and workspaces. action: 'context' | 'save' | 'projects' | 'project' (create/update)."""
+        act = (action or "context").strip().lower()
+        if act == "context":
+            return await mem_svc.get_context(project=project, limit=limit)
+        if act == "save":
+            if not title.strip() or not content.strip():
+                return {"error": "Provide 'title' and 'content' to save a note."}
+            return await db.save_note(
+                project_slug=project,
+                title=title,
+                content=content,
+                author_ai=author_ai,
+                tags=tags or [],
+            )
+        if act == "projects":
+            items = await db.list_projects(category=category, status=status)
+            return {"count": len(items), "projects": items}
+        if act == "project":
+            return await db.ensure_project(
+                slug=project,
+                name=name or project,
+                category=category or "research",
+                status=status or "active",
+                description=description,
+                tags=tags or [],
+            )
+        return {"error": f"Unsupported action '{action}'. Use context, save, projects, or project."}
