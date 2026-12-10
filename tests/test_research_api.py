@@ -196,6 +196,29 @@ class TestResearchApi(unittest.TestCase):
         self.assertEqual(res["chunks_stored"], 12)
         update_review.assert_awaited_once()
 
+    def test_ai_client_prefers_pluxa_core_gateway(self):
+        import asyncio
+        from types import SimpleNamespace
+        from hub.services.ai import AIClient
+
+        fake_cfg = SimpleNamespace(
+            pluxa_ai_url="http://pluxa-hub:8080/api/ai/v1",
+            pluxa_ai_token="core-secret",
+            ai_api_key="",
+            default_provider="qwen",
+            embed_provider="gemini",
+        )
+        client = AIClient()
+        with patch("hub.services.ai.get_settings", return_value=fake_cfg):
+            self.assertTrue(client.is_configured())
+            resolved_chat = asyncio.run(client._resolve_provider(for_embed=False))
+            resolved_embed = asyncio.run(client._resolve_provider(for_embed=True))
+        self.assertEqual(resolved_chat["name"], "pluxa-core")
+        self.assertEqual(resolved_chat["base_url"], "http://pluxa-hub:8080/api/ai/v1")
+        self.assertEqual(resolved_chat["model"], "auto")
+        self.assertEqual(resolved_embed["name"], "pluxa-core")
+        self.assertEqual(resolved_embed["model"], "auto")
+
 
 if __name__ == "__main__":
     unittest.main()

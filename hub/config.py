@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openrouter_api_key: str = ""
 
+    # Pluxa Core built-in AI Gateway (auto-synced on Oracle deploy)
+    pluxa_ai_url: str = ""
+    pluxa_ai_token: str = ""
+
     # Generic fallback provider
     ai_base_url: str = "https://api.openai.com/v1"
     ai_api_key: str = ""
