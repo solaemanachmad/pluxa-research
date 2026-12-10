@@ -101,6 +101,7 @@ class TestResearchExtension(unittest.TestCase):
             "cite",
             "datasets",
             "docs",
+            "draft",
             "fetch",
             "find",
             "ingest",
@@ -108,6 +109,7 @@ class TestResearchExtension(unittest.TestCase):
             "notes",
             "papers",
             "refs",
+            "reviews",
             "write",
         ]
         self.assertEqual(names, expected)

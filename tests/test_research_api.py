@@ -24,7 +24,7 @@ class TestResearchApi(unittest.TestCase):
         body = health.json()
         self.assertEqual(body["status"], "ok")
         self.assertEqual(body["service"], "pluxa-research")
-        self.assertEqual(body["version"], "0.4.0")
+        self.assertEqual(body["version"], "0.5.0")
 
         root = self.client.get("/")
         self.assertEqual(root.status_code, 200)
