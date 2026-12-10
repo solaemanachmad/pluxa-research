@@ -62,6 +62,42 @@ class Database:
             );
             CREATE INDEX IF NOT EXISTS idx_code_refs_project ON code_references(project_slug, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_code_refs_paper ON code_references(paper_id);
+
+            CREATE TABLE IF NOT EXISTS manuscripts (
+                id SERIAL PRIMARY KEY,
+                project_slug TEXT NOT NULL REFERENCES projects(slug) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                venue TEXT DEFAULT '',
+                template TEXT NOT NULL DEFAULT 'ieee',
+                status TEXT NOT NULL DEFAULT 'drafting',
+                round TEXT NOT NULL DEFAULT 'R0',
+                deadline TEXT DEFAULT '',
+                authors TEXT DEFAULT '',
+                repo_ref TEXT DEFAULT '',
+                tex_source TEXT NOT NULL DEFAULT '',
+                bibtex_source TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ DEFAULT NOW(),
+                updated_at TIMESTAMPTZ DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_manuscripts_project ON manuscripts(project_slug, updated_at DESC);
+
+            CREATE TABLE IF NOT EXISTS review_comments (
+                id SERIAL PRIMARY KEY,
+                manuscript_id INT NOT NULL REFERENCES manuscripts(id) ON DELETE CASCADE,
+                project_slug TEXT NOT NULL REFERENCES projects(slug) ON DELETE CASCADE,
+                round TEXT NOT NULL DEFAULT 'R1',
+                reviewer TEXT NOT NULL DEFAULT 'Reviewer 1',
+                category TEXT NOT NULL DEFAULT 'other',
+                severity TEXT NOT NULL DEFAULT 'major',
+                status TEXT NOT NULL DEFAULT 'open',
+                comment TEXT NOT NULL,
+                response TEXT DEFAULT '',
+                changes_made TEXT DEFAULT '',
+                evidence_ref TEXT DEFAULT '',
+                created_at TIMESTAMPTZ DEFAULT NOW(),
+                updated_at TIMESTAMPTZ DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_reviews_manuscript ON review_comments(manuscript_id, status, id ASC);
             """
         )
 
@@ -903,6 +939,307 @@ class Database:
             item["metrics"] = _decode_json(item["metrics"])
             items.append(item)
         return items
+
+    async def record_experiment(
+        self,
+        project_slug: str,
+        name: str,
+        target_node: str = "kaggle",
+        dataset_slug: str = "",
+        metrics: dict[str, Any] | None = None,
+        status: str = "completed",
+        artifact_url: str = "",
+        created_by: str = "console",
+    ) -> dict[str, Any]:
+        proj = await self.ensure_project(project_slug)
+        pool = self._require_pool()
+        exp_id = f"exp-{uuid.uuid4().hex[:8]}"
+        row = await pool.fetchrow(
+            """
+            INSERT INTO experiments (
+                id, project_slug, name, target_node, status,
+                dataset_slug, metrics, artifact_url, created_by, finished_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, NOW())
+            RETURNING id, project_slug, name, target_node, status, dataset_slug,
+                      kaggle_datasets, config, metrics, artifact_url, created_by,
+                      created_at, finished_at
+            """,
+            exp_id,
+            proj["slug"],
+            name.strip(),
+            target_node.strip() or "kaggle",
+            status.strip().lower() or "completed",
+            dataset_slug.strip(),
+            json.dumps(metrics or {}),
+            artifact_url.strip(),
+            created_by,
+        )
+        item = dict(row)
+        item["config"] = _decode_json(item["config"])
+        item["metrics"] = _decode_json(item["metrics"])
+        return item
+
+    async def delete_experiment(self, exp_id: str) -> bool:
+        pool = self._require_pool()
+        res = await pool.execute("DELETE FROM experiments WHERE id = $1", exp_id.strip())
+        return res.endswith("1")
+
+    # ------------------------------------------------------------------
+    # Manuscripts & LaTeX Drafts
+    # ------------------------------------------------------------------
+
+    async def list_manuscripts(self, project_slug: str = "all") -> list[dict[str, Any]]:
+        pool = self._require_pool()
+        clean = (project_slug or "all").strip().lower()
+        rows = await pool.fetch(
+            """
+            SELECT m.id, m.project_slug, m.title, m.venue, m.template, m.status, m.round,
+                   m.deadline, m.authors, m.repo_ref, m.created_at, m.updated_at,
+                   (SELECT COUNT(*) FROM review_comments r WHERE r.manuscript_id = m.id) AS total_reviews,
+                   (SELECT COUNT(*) FROM review_comments r WHERE r.manuscript_id = m.id AND r.status <> 'addressed') AS open_reviews
+            FROM manuscripts m
+            WHERE ($1 = 'all' OR m.project_slug = $1)
+            ORDER BY m.updated_at DESC, m.id DESC
+            """,
+            clean,
+        )
+        return [dict(r) for r in rows]
+
+    async def get_manuscript(self, manuscript_id: int) -> dict[str, Any] | None:
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            """
+            SELECT m.id, m.project_slug, m.title, m.venue, m.template, m.status, m.round,
+                   m.deadline, m.authors, m.repo_ref, m.tex_source, m.bibtex_source,
+                   m.created_at, m.updated_at,
+                   (SELECT COUNT(*) FROM review_comments r WHERE r.manuscript_id = m.id) AS total_reviews,
+                   (SELECT COUNT(*) FROM review_comments r WHERE r.manuscript_id = m.id AND r.status <> 'addressed') AS open_reviews
+            FROM manuscripts m
+            WHERE m.id = $1
+            """,
+            manuscript_id,
+        )
+        return dict(row) if row else None
+
+    async def create_manuscript(
+        self,
+        project_slug: str,
+        title: str,
+        *,
+        venue: str = "",
+        template: str = "ieee",
+        status: str = "drafting",
+        round_name: str = "R0",
+        deadline: str = "",
+        authors: str = "",
+        repo_ref: str = "",
+        tex_source: str = "",
+        bibtex_source: str = "",
+    ) -> dict[str, Any]:
+        proj = await self.ensure_project(project_slug)
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            """
+            INSERT INTO manuscripts (
+                project_slug, title, venue, template, status, round,
+                deadline, authors, repo_ref, tex_source, bibtex_source
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            RETURNING id, project_slug, title, venue, template, status, round,
+                      deadline, authors, repo_ref, tex_source, bibtex_source,
+                      created_at, updated_at
+            """,
+            proj["slug"],
+            title.strip(),
+            venue.strip(),
+            (template or "ieee").strip().lower(),
+            (status or "drafting").strip().lower(),
+            (round_name or "R0").strip(),
+            deadline.strip(),
+            authors.strip(),
+            repo_ref.strip(),
+            tex_source,
+            bibtex_source,
+        )
+        item = dict(row)
+        item["total_reviews"] = 0
+        item["open_reviews"] = 0
+        return item
+
+    async def update_manuscript(
+        self,
+        manuscript_id: int,
+        *,
+        title: str | None = None,
+        venue: str | None = None,
+        template: str | None = None,
+        status: str | None = None,
+        round_name: str | None = None,
+        deadline: str | None = None,
+        authors: str | None = None,
+        repo_ref: str | None = None,
+        tex_source: str | None = None,
+        bibtex_source: str | None = None,
+    ) -> dict[str, Any] | None:
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            """
+            UPDATE manuscripts
+            SET title = COALESCE($2, title),
+                venue = COALESCE($3, venue),
+                template = COALESCE($4, template),
+                status = COALESCE($5, status),
+                round = COALESCE($6, round),
+                deadline = COALESCE($7, deadline),
+                authors = COALESCE($8, authors),
+                repo_ref = COALESCE($9, repo_ref),
+                tex_source = COALESCE($10, tex_source),
+                bibtex_source = COALESCE($11, bibtex_source),
+                updated_at = NOW()
+            WHERE id = $1
+            RETURNING id, project_slug, title, venue, template, status, round,
+                      deadline, authors, repo_ref, tex_source, bibtex_source,
+                      created_at, updated_at
+            """,
+            manuscript_id,
+            title,
+            venue,
+            template,
+            status,
+            round_name,
+            deadline,
+            authors,
+            repo_ref,
+            tex_source,
+            bibtex_source,
+        )
+        return dict(row) if row else None
+
+    async def delete_manuscript(self, manuscript_id: int) -> bool:
+        pool = self._require_pool()
+        res = await pool.execute("DELETE FROM manuscripts WHERE id = $1", manuscript_id)
+        return res.endswith("1")
+
+    # ------------------------------------------------------------------
+    # Peer-Review Comments & Rebuttal Tracking
+    # ------------------------------------------------------------------
+
+    async def list_review_comments(
+        self,
+        manuscript_id: int,
+        status: str = "",
+        reviewer: str = "",
+    ) -> list[dict[str, Any]]:
+        pool = self._require_pool()
+        rows = await pool.fetch(
+            """
+            SELECT id, manuscript_id, project_slug, round, reviewer, category,
+                   severity, status, comment, response, changes_made, evidence_ref,
+                   created_at, updated_at
+            FROM review_comments
+            WHERE manuscript_id = $1
+              AND ($2 = '' OR status = $2)
+              AND ($3 = '' OR reviewer = $3)
+            ORDER BY reviewer ASC, id ASC
+            """,
+            manuscript_id,
+            status.strip().lower(),
+            reviewer.strip(),
+        )
+        return [dict(r) for r in rows]
+
+    async def create_review_comment(
+        self,
+        manuscript_id: int,
+        project_slug: str,
+        comment: str,
+        *,
+        round_name: str = "R1",
+        reviewer: str = "Reviewer 1",
+        category: str = "other",
+        severity: str = "major",
+        status: str = "open",
+        response: str = "",
+        changes_made: str = "",
+        evidence_ref: str = "",
+    ) -> dict[str, Any]:
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            """
+            INSERT INTO review_comments (
+                manuscript_id, project_slug, round, reviewer, category,
+                severity, status, comment, response, changes_made, evidence_ref
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            RETURNING id, manuscript_id, project_slug, round, reviewer, category,
+                      severity, status, comment, response, changes_made, evidence_ref,
+                      created_at, updated_at
+            """,
+            manuscript_id,
+            project_slug,
+            (round_name or "R1").strip(),
+            (reviewer or "Reviewer 1").strip(),
+            (category or "other").strip().lower(),
+            (severity or "major").strip().lower(),
+            (status or "open").strip().lower(),
+            comment.strip(),
+            response.strip(),
+            changes_made.strip(),
+            evidence_ref.strip(),
+        )
+        return dict(row)
+
+    async def update_review_comment(
+        self,
+        comment_id: int,
+        *,
+        round_name: str | None = None,
+        reviewer: str | None = None,
+        category: str | None = None,
+        severity: str | None = None,
+        status: str | None = None,
+        comment: str | None = None,
+        response: str | None = None,
+        changes_made: str | None = None,
+        evidence_ref: str | None = None,
+    ) -> dict[str, Any] | None:
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            """
+            UPDATE review_comments
+            SET round = COALESCE($2, round),
+                reviewer = COALESCE($3, reviewer),
+                category = COALESCE($4, category),
+                severity = COALESCE($5, severity),
+                status = COALESCE($6, status),
+                comment = COALESCE($7, comment),
+                response = COALESCE($8, response),
+                changes_made = COALESCE($9, changes_made),
+                evidence_ref = COALESCE($10, evidence_ref),
+                updated_at = NOW()
+            WHERE id = $1
+            RETURNING id, manuscript_id, project_slug, round, reviewer, category,
+                      severity, status, comment, response, changes_made, evidence_ref,
+                      created_at, updated_at
+            """,
+            comment_id,
+            round_name,
+            reviewer,
+            category,
+            severity,
+            status,
+            comment,
+            response,
+            changes_made,
+            evidence_ref,
+        )
+        return dict(row) if row else None
+
+    async def delete_review_comment(self, comment_id: int) -> bool:
+        pool = self._require_pool()
+        res = await pool.execute("DELETE FROM review_comments WHERE id = $1", comment_id)
+        return res.endswith("1")
 
 
 db = Database()

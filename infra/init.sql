@@ -147,6 +147,46 @@ CREATE TABLE IF NOT EXISTS code_references (
 CREATE INDEX IF NOT EXISTS idx_code_refs_project ON code_references(project_slug, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_code_refs_paper ON code_references(paper_id);
 
+-- Persistent LaTeX manuscripts per research project
+CREATE TABLE IF NOT EXISTS manuscripts (
+    id SERIAL PRIMARY KEY,
+    project_slug TEXT NOT NULL REFERENCES projects(slug) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    venue TEXT DEFAULT '',
+    template TEXT NOT NULL DEFAULT 'ieee',
+    status TEXT NOT NULL DEFAULT 'drafting',
+    round TEXT NOT NULL DEFAULT 'R0',
+    deadline TEXT DEFAULT '',
+    authors TEXT DEFAULT '',
+    repo_ref TEXT DEFAULT '',
+    tex_source TEXT NOT NULL DEFAULT '',
+    bibtex_source TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_manuscripts_project ON manuscripts(project_slug, updated_at DESC);
+
+-- Point-by-point peer-review comments and rebuttal tracking
+CREATE TABLE IF NOT EXISTS review_comments (
+    id SERIAL PRIMARY KEY,
+    manuscript_id INT NOT NULL REFERENCES manuscripts(id) ON DELETE CASCADE,
+    project_slug TEXT NOT NULL REFERENCES projects(slug) ON DELETE CASCADE,
+    round TEXT NOT NULL DEFAULT 'R1',
+    reviewer TEXT NOT NULL DEFAULT 'Reviewer 1',
+    category TEXT NOT NULL DEFAULT 'other',
+    severity TEXT NOT NULL DEFAULT 'major',
+    status TEXT NOT NULL DEFAULT 'open',
+    comment TEXT NOT NULL,
+    response TEXT DEFAULT '',
+    changes_made TEXT DEFAULT '',
+    evidence_ref TEXT DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_reviews_manuscript ON review_comments(manuscript_id, status, id ASC);
+
 -- Seed initial research projects
 INSERT INTO projects (slug, name, category, status, description, tags)
 VALUES

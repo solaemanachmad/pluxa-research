@@ -7,11 +7,13 @@ import re
 from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from hub.config import get_settings
 from hub.db import db
 from hub.server import LOADED_PLUGINS
+from hub.services import latex as latex_svc
 from hub.services import papers as paper_svc
 from hub.services import rag as rag_svc
 from hub.services import writer as writer_svc
@@ -549,3 +551,370 @@ async def run_writer(payload: WriteReq) -> dict[str, Any]:
         status_code=400,
         detail=f"Unsupported writer kind '{payload.kind}'. Use matrix, bibtex, table, manuscript, or check.",
     )
+
+
+# ------------------------------------------------------------------
+# LaTeX PDF Compilation (Sandboxed latexmk / pdflatex)
+# ------------------------------------------------------------------
+
+
+class LatexCompileReq(BaseModel):
+    tex_source: str = Field(..., min_length=1)
+    bibtex_source: str = ""
+    project: str = ""
+
+
+class ManuscriptCreateReq(BaseModel):
+    project: str = "general"
+    title: str = Field(..., min_length=1)
+    venue: str = ""
+    template: str = "ieee"
+    status: str = "drafting"
+    round: str = "R0"
+    deadline: str = ""
+    authors: str = "Author Name"
+    repo_ref: str = ""
+    tex_source: str = ""
+    bibtex_source: str = ""
+    auto_scaffold: bool = True
+
+
+class ManuscriptUpdateReq(BaseModel):
+    title: str | None = None
+    venue: str | None = None
+    template: str | None = None
+    status: str | None = None
+    round: str | None = None
+    deadline: str | None = None
+    authors: str | None = None
+    repo_ref: str | None = None
+    tex_source: str | None = None
+    bibtex_source: str | None = None
+
+
+class ManuscriptCompileReq(BaseModel):
+    tex_source: str | None = None
+    bibtex_source: str | None = None
+
+
+class ReviewCommentCreateReq(BaseModel):
+    round: str = "R1"
+    reviewer: str = "Reviewer 1"
+    category: str = "other"
+    severity: str = "major"
+    status: str = "open"
+    comment: str = Field(..., min_length=1)
+    response: str = ""
+    changes_made: str = ""
+    evidence_ref: str = ""
+
+
+class ReviewCommentUpdateReq(BaseModel):
+    round: str | None = None
+    reviewer: str | None = None
+    category: str | None = None
+    severity: str | None = None
+    status: str | None = None
+    comment: str | None = None
+    response: str | None = None
+    changes_made: str | None = None
+    evidence_ref: str | None = None
+
+
+class ReviewImportReq(BaseModel):
+    raw_email: str = Field(..., min_length=10)
+    round: str = "R1"
+    apply_deadline: bool = True
+
+
+class ExperimentRecordReq(BaseModel):
+    project: str = "general"
+    name: str = Field(..., min_length=1)
+    target_node: str = "kaggle"
+    dataset_slug: str = ""
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    status: str = "completed"
+    artifact_url: str = ""
+
+
+@router.get("/latex/status")
+async def get_latex_status() -> dict[str, Any]:
+    return {"ok": True, **latex_svc.compiler_status()}
+
+
+@router.post("/latex/compile")
+async def compile_raw_latex(payload: LatexCompileReq) -> Response:
+    bib = payload.bibtex_source
+    if not bib.strip() and payload.project.strip() and payload.project.strip() != "all":
+        bib_data = await writer_svc.export_bibtex(project=payload.project.strip())
+        bib = bib_data.get("bibtex", "")
+
+    res = await latex_svc.compile_latex(payload.tex_source, bibtex_source=bib)
+    if not res.get("ok"):
+        return JSONResponse(
+            status_code=422,
+            content={
+                "ok": False,
+                "error": res.get("error", "Compilation failed."),
+                "errors": res.get("errors", []),
+                "log": res.get("log", ""),
+            },
+        )
+    return Response(
+        content=res["pdf_bytes"],
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="manuscript.pdf"'},
+    )
+
+
+# ------------------------------------------------------------------
+# Manuscripts CRUD & Compile
+# ------------------------------------------------------------------
+
+
+@router.get("/manuscripts")
+async def list_manuscripts(project: str = Query("all")) -> dict[str, Any]:
+    items = await db.list_manuscripts(project_slug=project)
+    return {"ok": True, "count": len(items), "manuscripts": items}
+
+
+@router.post("/manuscripts")
+async def create_manuscript(payload: ManuscriptCreateReq) -> dict[str, Any]:
+    target_project = "general" if payload.project in ("", "all") else payload.project
+    tex = payload.tex_source
+    if not tex.strip() and payload.auto_scaffold:
+        scaffold = await writer_svc.build_latex_manuscript(
+            project=target_project,
+            template=payload.template,
+            title=payload.title,
+            authors=payload.authors or "Author Name",
+        )
+        tex = scaffold.get("tex", "")
+    item = await db.create_manuscript(
+        project_slug=target_project,
+        title=payload.title,
+        venue=payload.venue,
+        template=payload.template,
+        status=payload.status,
+        round_name=payload.round,
+        deadline=payload.deadline,
+        authors=payload.authors,
+        repo_ref=payload.repo_ref,
+        tex_source=tex,
+        bibtex_source=payload.bibtex_source,
+    )
+    return {"ok": True, "manuscript": item}
+
+
+@router.get("/manuscripts/{manuscript_id}")
+async def get_manuscript(manuscript_id: int) -> dict[str, Any]:
+    item = await db.get_manuscript(manuscript_id)
+    if not item:
+        raise HTTPException(status_code=404, detail=f"Manuscript {manuscript_id} not found.")
+    reviews = await db.list_review_comments(manuscript_id)
+    return {"ok": True, "manuscript": item, "reviews": reviews}
+
+
+@router.patch("/manuscripts/{manuscript_id}")
+async def update_manuscript(manuscript_id: int, payload: ManuscriptUpdateReq) -> dict[str, Any]:
+    updated = await db.update_manuscript(
+        manuscript_id,
+        title=payload.title,
+        venue=payload.venue,
+        template=payload.template,
+        status=payload.status,
+        round_name=payload.round,
+        deadline=payload.deadline,
+        authors=payload.authors,
+        repo_ref=payload.repo_ref,
+        tex_source=payload.tex_source,
+        bibtex_source=payload.bibtex_source,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Manuscript {manuscript_id} not found.")
+    return {"ok": True, "manuscript": updated}
+
+
+@router.delete("/manuscripts/{manuscript_id}")
+async def delete_manuscript(manuscript_id: int) -> dict[str, Any]:
+    deleted = await db.delete_manuscript(manuscript_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Manuscript {manuscript_id} not found.")
+    return {"ok": True, "deleted": True, "manuscript_id": manuscript_id}
+
+
+@router.post("/manuscripts/{manuscript_id}/compile")
+async def compile_manuscript(
+    manuscript_id: int,
+    payload: ManuscriptCompileReq | None = None,
+) -> Response:
+    ms = await db.get_manuscript(manuscript_id)
+    if not ms:
+        raise HTTPException(status_code=404, detail=f"Manuscript {manuscript_id} not found.")
+
+    tex = (payload.tex_source if payload and payload.tex_source is not None else ms.get("tex_source", "")) or ""
+    bib = (payload.bibtex_source if payload and payload.bibtex_source is not None else ms.get("bibtex_source", "")) or ""
+    if not bib.strip():
+        bib_data = await writer_svc.export_bibtex(project=ms["project_slug"])
+        bib = bib_data.get("bibtex", "")
+
+    res = await latex_svc.compile_latex(tex, bibtex_source=bib)
+    if not res.get("ok"):
+        return JSONResponse(
+            status_code=422,
+            content={
+                "ok": False,
+                "error": res.get("error", "Compilation failed."),
+                "errors": res.get("errors", []),
+                "log": res.get("log", ""),
+            },
+        )
+    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", ms.get("title") or "manuscript").strip("_") or "manuscript"
+    return Response(
+        content=res["pdf_bytes"],
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{safe_name}.pdf"'},
+    )
+
+
+# ------------------------------------------------------------------
+# Peer-Review Comments, Email Import & Rebuttal Export
+# ------------------------------------------------------------------
+
+
+@router.get("/manuscripts/{manuscript_id}/reviews")
+async def list_manuscript_reviews(
+    manuscript_id: int,
+    status: str = Query(""),
+    reviewer: str = Query(""),
+) -> dict[str, Any]:
+    ms = await db.get_manuscript(manuscript_id)
+    if not ms:
+        raise HTTPException(status_code=404, detail=f"Manuscript {manuscript_id} not found.")
+    items = await db.list_review_comments(manuscript_id, status=status, reviewer=reviewer)
+    return {"ok": True, "count": len(items), "reviews": items}
+
+
+@router.post("/manuscripts/{manuscript_id}/reviews")
+async def create_manuscript_review(manuscript_id: int, payload: ReviewCommentCreateReq) -> dict[str, Any]:
+    ms = await db.get_manuscript(manuscript_id)
+    if not ms:
+        raise HTTPException(status_code=404, detail=f"Manuscript {manuscript_id} not found.")
+    item = await db.create_review_comment(
+        manuscript_id=manuscript_id,
+        project_slug=ms["project_slug"],
+        comment=payload.comment,
+        round_name=payload.round or ms.get("round") or "R1",
+        reviewer=payload.reviewer,
+        category=payload.category,
+        severity=payload.severity,
+        status=payload.status,
+        response=payload.response,
+        changes_made=payload.changes_made,
+        evidence_ref=payload.evidence_ref,
+    )
+    return {"ok": True, "review": item}
+
+
+@router.post("/manuscripts/{manuscript_id}/reviews/import")
+async def import_reviewer_email(manuscript_id: int, payload: ReviewImportReq) -> dict[str, Any]:
+    ms = await db.get_manuscript(manuscript_id)
+    if not ms:
+        raise HTTPException(status_code=404, detail=f"Manuscript {manuscript_id} not found.")
+    parsed = latex_svc.parse_reviewer_email(payload.raw_email, default_round=payload.round)
+    created: list[dict[str, Any]] = []
+    for entry in parsed["comments"]:
+        row = await db.create_review_comment(
+            manuscript_id=manuscript_id,
+            project_slug=ms["project_slug"],
+            comment=entry["comment"],
+            round_name=entry["round"],
+            reviewer=entry["reviewer"],
+            category=entry["category"],
+            severity=entry["severity"],
+        )
+        created.append(row)
+    if payload.apply_deadline and parsed["deadline"]:
+        await db.update_manuscript(manuscript_id, deadline=parsed["deadline"], round_name=payload.round)
+    return {
+        "ok": True,
+        "imported": len(created),
+        "deadline": parsed["deadline"],
+        "reviews": created,
+    }
+
+
+@router.patch("/reviews/{comment_id}")
+async def update_review_comment(comment_id: int, payload: ReviewCommentUpdateReq) -> dict[str, Any]:
+    updated = await db.update_review_comment(
+        comment_id,
+        round_name=payload.round,
+        reviewer=payload.reviewer,
+        category=payload.category,
+        severity=payload.severity,
+        status=payload.status,
+        comment=payload.comment,
+        response=payload.response,
+        changes_made=payload.changes_made,
+        evidence_ref=payload.evidence_ref,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Review comment {comment_id} not found.")
+    return {"ok": True, "review": updated}
+
+
+@router.delete("/reviews/{comment_id}")
+async def delete_review_comment(comment_id: int) -> dict[str, Any]:
+    deleted = await db.delete_review_comment(comment_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Review comment {comment_id} not found.")
+    return {"ok": True, "deleted": True, "comment_id": comment_id}
+
+
+@router.get("/manuscripts/{manuscript_id}/rebuttal")
+async def export_rebuttal(
+    manuscript_id: int,
+    fmt: str = Query("markdown"),
+) -> dict[str, Any]:
+    ms = await db.get_manuscript(manuscript_id)
+    if not ms:
+        raise HTTPException(status_code=404, detail=f"Manuscript {manuscript_id} not found.")
+    comments = await db.list_review_comments(manuscript_id)
+    return {"ok": True, **latex_svc.build_rebuttal(ms, comments, fmt=fmt)}
+
+
+# ------------------------------------------------------------------
+# Experiment Results Sync (for Experiment Comparison Tables)
+# ------------------------------------------------------------------
+
+
+@router.get("/experiments")
+async def list_research_experiments(
+    project: str = Query("all"),
+    limit: int = Query(50, ge=1, le=200),
+) -> dict[str, Any]:
+    items = await db.list_experiments(project_slug=project, limit=limit)
+    return {"ok": True, "count": len(items), "experiments": items}
+
+
+@router.post("/experiments")
+async def record_research_experiment(payload: ExperimentRecordReq) -> dict[str, Any]:
+    target_project = "general" if payload.project in ("", "all") else payload.project
+    item = await db.record_experiment(
+        project_slug=target_project,
+        name=payload.name,
+        target_node=payload.target_node,
+        dataset_slug=payload.dataset_slug,
+        metrics=payload.metrics,
+        status=payload.status,
+        artifact_url=payload.artifact_url,
+    )
+    return {"ok": True, "experiment": item}
+
+
+@router.delete("/experiments/{exp_id}")
+async def delete_research_experiment(exp_id: str) -> dict[str, Any]:
+    deleted = await db.delete_experiment(exp_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Experiment '{exp_id}' not found.")
+    return {"ok": True, "deleted": True, "exp_id": exp_id}
