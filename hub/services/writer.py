@@ -216,11 +216,14 @@ async def build_latex_manuscript(
 
     tpl = template.strip().lower()
     if tpl == "springer":
-        doc_class = r"\documentclass[runningheads]{llncs}"
+        doc_class = r"\IfFileExists{llncs.cls}{\documentclass[runningheads]{llncs}}{\documentclass[11pt,a4paper]{article}}"
+        bib_style = "plain"
     elif tpl == "elsevier":
         doc_class = r"\documentclass[preprint,12pt]{elsarticle}"
+        bib_style = "elsarticle-num"
     else:
         doc_class = r"\documentclass[conference]{IEEEtran}"
+        bib_style = "IEEEtran"
 
     paper_title = _escape_latex(title or proj["name"])
     tex = "\n".join(
@@ -256,7 +259,7 @@ async def build_latex_manuscript(
             r"\section{Conclusion}",
             "Summary of findings and future work.",
             "",
-            r"\bibliographystyle{IEEEtran}",
+            f"\\bibliographystyle{{{bib_style}}}",
             r"\bibliography{references}",
             r"\end{document}",
         ]

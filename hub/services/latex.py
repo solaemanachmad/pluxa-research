@@ -27,6 +27,9 @@ def compiler_status() -> dict[str, Any]:
     }
 
 
+_FILE_LINE_ERR = re.compile(r"^(?:\./)?[^:\s]+\.tex:\d+:\s*.+")
+
+
 def extract_latex_errors(log_text: str, max_items: int = 12) -> list[str]:
     """Extract concise human-readable error lines from a pdflatex/latexmk log."""
     lines = log_text.splitlines()
@@ -42,6 +45,9 @@ def extract_latex_errors(log_text: str, max_items: int = 12) -> list[str]:
                     snippet = f"{line} — {nxt}"
             if snippet not in errors:
                 errors.append(snippet)
+        elif _FILE_LINE_ERR.match(line):
+            if line not in errors:
+                errors.append(line)
         elif "LaTeX Error:" in line or "Fatal error occurred" in line or "Emergency stop" in line:
             if line not in errors:
                 errors.append(line)
@@ -70,8 +76,10 @@ async def compile_latex(
     with tempfile.TemporaryDirectory(prefix="pluxa-tex-") as tmp_dir:
         work = Path(tmp_dir)
         (work / "main.tex").write_text(tex_source, encoding="utf-8")
-        if bibtex_source and bibtex_source.strip():
-            (work / "references.bib").write_text(bibtex_source, encoding="utf-8")
+        has_bib = bool(bibtex_source and bibtex_source.strip())
+        (work / "references.bib").write_text(bibtex_source if has_bib else "", encoding="utf-8")
+        has_cite = bool(re.search(r"\\(?:cite|nocite|parencite|textcite)[a-zA-Z]*\*?(?:\[[^\]]*\])*\{", tex_source))
+        use_bibtex = has_bib and has_cite
 
         env = {
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
@@ -85,6 +93,7 @@ async def compile_latex(
             cmd = [
                 "latexmk",
                 "-pdf",
+                "-bibtex" if use_bibtex else "-bibtex-",
                 "-interaction=nonstopmode",
                 "-halt-on-error",
                 "-no-shell-escape",
