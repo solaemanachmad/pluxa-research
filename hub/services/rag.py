@@ -33,6 +33,35 @@ async def ingest_pdf(
     """Download/load a PDF, extract chunks directly, embed/summarize via API, and save to DB."""
     repo = database or default_db
     api = ai or default_ai
+
+    candidate_url = pdf_url_or_key.strip() if pdf_url_or_key.startswith(("http://", "https://")) else ""
+    existing = await repo.find_duplicate_paper(
+        project_slug=project,
+        doi=doi,
+        url=candidate_url,
+        title=title,
+    )
+    if existing:
+        if any(v.strip() for v in (method, dataset_used, key_metrics, limitations)):
+            await repo.update_paper_review(
+                paper_id=existing["id"],
+                method=method,
+                dataset_used=dataset_used,
+                key_metrics=key_metrics,
+                limitations=limitations,
+            )
+        return {
+            "paper_id": existing["id"],
+            "project": existing["project_slug"],
+            "title": existing["title"],
+            "already_exists": True,
+            "pages": 0,
+            "storage_key": existing.get("storage_key", ""),
+            "chunks_stored": int(existing.get("chunk_count") or 0),
+            "processed_by": "deduplicated",
+            "summary": existing.get("summary", ""),
+        }
+
     store = storage or build_storage()
 
     if pdf_url_or_key.startswith(("http://", "https://")):

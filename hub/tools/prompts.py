@@ -35,13 +35,22 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool()
     async def backup(project: str) -> dict[str, Any]:
-        """Export a complete portable JSON snapshot of a project (notes, papers, code references, datasets)."""
+        """Export a complete portable JSON snapshot of a project (notes, papers, code references, datasets, manuscripts, reviews, experiments)."""
         proj = await db.ensure_project(project)
         slug = proj["slug"]
         notes = await db.list_notes(slug, limit=200)
         papers = await db.list_papers(slug, limit=200)
         code_refs = await db.list_code_refs(project_slug=slug, limit=200)
         datasets = await db.list_datasets(project_slug=slug)
+        manuscripts_meta = await db.list_manuscripts(project_slug=slug)
+        manuscripts = []
+        reviews = []
+        for m in manuscripts_meta:
+            full_m = await db.get_manuscript(m["id"])
+            if full_m:
+                manuscripts.append(full_m)
+            reviews.extend(await db.list_review_comments(m["id"]))
+        experiments = await db.list_experiments(slug, limit=200)
         return {
             "project": proj,
             "counts": {
@@ -49,9 +58,15 @@ def register(mcp: FastMCP) -> None:
                 "papers": len(papers),
                 "code_references": len(code_refs),
                 "datasets": len(datasets),
+                "manuscripts": len(manuscripts),
+                "review_comments": len(reviews),
+                "experiments": len(experiments),
             },
             "notes": notes,
             "papers": papers,
             "code_references": code_refs,
             "datasets": datasets,
+            "manuscripts": manuscripts,
+            "review_comments": reviews,
+            "experiments": experiments,
         }

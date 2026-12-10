@@ -17,6 +17,8 @@ def register(mcp: FastMCP) -> None:
     async def notes(
         action: str = "context",
         project: str = "general",
+        note_id: int | None = None,
+        query: str = "",
         title: str = "",
         content: str = "",
         author_ai: str = "unknown",
@@ -27,10 +29,13 @@ def register(mcp: FastMCP) -> None:
         tags: list[str] | None = None,
         limit: int = 8,
     ) -> dict[str, Any]:
-        """Manage shared project memory and workspaces. action: 'context' | 'save' | 'projects' | 'project' (create/update)."""
+        """Manage shared project memory and workspaces. action: 'context' | 'list' | 'save' | 'update' | 'delete' | 'projects' | 'project'."""
         act = (action or "context").strip().lower()
         if act == "context":
             return await mem_svc.get_context(project=project, limit=limit)
+        if act == "list":
+            items = await db.list_notes(project_slug=project, limit=limit, query_text=query)
+            return {"project": project, "count": len(items), "notes": items}
         if act == "save":
             if not title.strip() or not content.strip():
                 return {"error": "Provide 'title' and 'content' to save a note."}
@@ -41,6 +46,21 @@ def register(mcp: FastMCP) -> None:
                 author_ai=author_ai,
                 tags=tags or [],
             )
+        if act == "update":
+            if note_id is None:
+                return {"error": "Provide 'note_id' to update a note."}
+            updated = await db.update_note(
+                note_id=note_id,
+                title=title if title != "" else None,
+                content=content if content != "" else None,
+                tags=tags,
+            )
+            return updated or {"error": f"Note {note_id} not found."}
+        if act == "delete":
+            if note_id is None:
+                return {"error": "Provide 'note_id' to delete a note."}
+            ok = await db.delete_note(note_id)
+            return {"deleted": ok, "note_id": note_id}
         if act == "projects":
             items = await db.list_projects(category=category, status=status)
             return {"count": len(items), "projects": items}
@@ -53,4 +73,4 @@ def register(mcp: FastMCP) -> None:
                 description=description,
                 tags=tags or [],
             )
-        return {"error": f"Unsupported action '{action}'. Use context, save, projects, or project."}
+        return {"error": f"Unsupported action '{action}'. Use context, list, save, update, delete, projects, or project."}

@@ -193,6 +193,13 @@ async def list_papers(
     limit: int = Query(100, ge=1, le=200),
 ) -> dict[str, Any]:
     items = await db.list_papers(project_slug=project, limit=limit, query_text=q)
+    for item in items:
+        item["cite_key"] = writer_svc._cite_key(
+            item.get("authors", ""),
+            item.get("year"),
+            item.get("title", ""),
+            int(item.get("id") or 0),
+        )
     return {"ok": True, "project": project, "count": len(items), "papers": items}
 
 

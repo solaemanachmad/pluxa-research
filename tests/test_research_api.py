@@ -149,6 +149,53 @@ class TestResearchApi(unittest.TestCase):
         self.assertFalse(chk.json()["valid"])
         self.assertGreater(len(chk.json()["issues"]), 0)
 
+    def test_papers_include_cite_key(self):
+        fake_papers = [
+            {"id": 1, "title": "Attention Is All You Need", "authors": "Ashish Vaswani, Noam Shazeer", "year": 2017},
+            {"id": 2, "title": "TimesNet", "authors": "", "year": 2023},
+        ]
+        with patch("hub.research_api.db.list_papers", new=AsyncMock(return_value=fake_papers)):
+            res = self.client.get("/api/research/papers?project=general", headers=self.headers)
+        self.assertEqual(res.status_code, 200)
+        papers = res.json()["papers"]
+        self.assertEqual(len(papers), 2)
+        self.assertEqual(papers[0]["cite_key"], "ashishvaswani2017attention")
+        self.assertTrue(papers[1]["cite_key"])
+
+    def test_ingest_pdf_deduplicates_existing_paper(self):
+        import asyncio
+        from types import SimpleNamespace
+        from hub.services import rag as rag_svc
+
+        existing = {
+            "id": 42,
+            "project_slug": "general",
+            "title": "Existing Paper",
+            "storage_key": "papers/general/42.pdf",
+            "chunk_count": 12,
+            "summary": "Already summarized.",
+        }
+        update_review = AsyncMock(return_value=existing)
+        fake_repo = SimpleNamespace(
+            find_duplicate_paper=AsyncMock(return_value=existing),
+            update_paper_review=update_review,
+        )
+        res = asyncio.run(
+            rag_svc.ingest_pdf(
+                pdf_url_or_key="https://arxiv.org/pdf/1706.03762.pdf",
+                title="Existing Paper",
+                project="general",
+                doi="10.48550/arXiv.1706.03762",
+                method="Transformer",
+                database=fake_repo,
+            )
+        )
+        self.assertTrue(res["already_exists"])
+        self.assertEqual(res["paper_id"], 42)
+        self.assertEqual(res["processed_by"], "deduplicated")
+        self.assertEqual(res["chunks_stored"], 12)
+        update_review.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()

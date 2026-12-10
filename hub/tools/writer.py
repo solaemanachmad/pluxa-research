@@ -25,8 +25,13 @@ def register(mcp: FastMCP) -> None:
         metrics: list[str] | None = None,
         caption: str = "Experimental Results Comparison",
         tex_source: str = "",
+        exp_name: str = "",
+        dataset_slug: str = "",
+        target_node: str = "kaggle",
+        exp_metrics: dict[str, Any] | None = None,
+        artifact_url: str = "",
     ) -> dict[str, Any]:
-        """Generate or validate academic outputs. kind: 'matrix' | 'table' | 'manuscript' | 'check'."""
+        """Generate academic outputs or log benchmark metrics. kind: 'matrix' | 'table' | 'manuscript' | 'check' | 'experiment'."""
         target = (kind or "matrix").strip().lower()
         if target == "matrix":
             return await writer_svc.build_paper_matrix(project=project, fmt=fmt)
@@ -49,7 +54,20 @@ def register(mcp: FastMCP) -> None:
             if not tex_source.strip():
                 return {"error": "Provide 'tex_source' when kind='check'."}
             return writer_svc.check_latex(tex_source)
-        return {"error": f"Unsupported kind '{kind}'. Use matrix, table, manuscript, or check."}
+        if target == "experiment":
+            if not exp_name.strip():
+                return {"error": "Provide 'exp_name' when kind='experiment'."}
+            target_proj = "general" if project in ("", "all") else project
+            return await db.record_experiment(
+                project_slug=target_proj,
+                name=exp_name,
+                target_node=target_node,
+                dataset_slug=dataset_slug,
+                metrics=exp_metrics or {},
+                artifact_url=artifact_url,
+                created_by="mcp",
+            )
+        return {"error": f"Unsupported kind '{kind}'. Use matrix, table, manuscript, check, or experiment."}
 
     @mcp.tool()
     async def draft(
