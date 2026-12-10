@@ -21,6 +21,7 @@ class TestLatexAndReviews(unittest.TestCase):
     def test_extract_latex_errors(self):
         log = """
 This is pdfTeX, Version 3.141592653
+./main.tex:19: Missing $ inserted.
 ! Undefined control sequence.
 l.42 \\badmacro
              {hello}
@@ -28,6 +29,7 @@ l.42 \\badmacro
 """
         errs = extract_latex_errors(log)
         self.assertTrue(any("Undefined control sequence" in e and "l.42" in e for e in errs))
+        self.assertTrue(any("main.tex:19: Missing $ inserted." in e for e in errs))
 
     def test_parse_reviewer_email_and_rebuttal(self):
         raw_email = """
