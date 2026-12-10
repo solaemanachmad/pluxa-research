@@ -111,6 +111,44 @@ class TestResearchApi(unittest.TestCase):
             self.assertEqual(written.status_code, 200)
             self.assertIn("| ID |", written.json()["content"])
 
+    def test_search_manuscript_and_latex_check(self):
+        with (
+            patch(
+                "hub.research_api.paper_svc.search_papers",
+                new=AsyncMock(return_value={"query": "llm", "count": 1, "papers": [{"title": "Paper A"}], "warnings": []}),
+            ) as mock_search,
+            patch(
+                "hub.research_api.writer_svc.build_latex_manuscript",
+                new=AsyncMock(return_value={"project": "general", "template": "ieee", "tex": "\\documentclass{IEEEtran}", "bibtex": "", "lint": {"valid": True, "issues": []}}),
+            ) as mock_ms,
+        ):
+            sr = self.client.post(
+                "/api/research/papers/search",
+                headers=self.headers,
+                json={"query": "llm", "source": "semantic", "limit": 5},
+            )
+            self.assertEqual(sr.status_code, 200)
+            self.assertEqual(sr.json()["results"][0]["title"], "Paper A")
+            mock_search.assert_awaited_once_with(query="llm", limit=5, source="semantic_scholar")
+
+            ms = self.client.post(
+                "/api/research/write",
+                headers=self.headers,
+                json={"kind": "manuscript", "project": "all", "template": "ieee"},
+            )
+            self.assertEqual(ms.status_code, 200)
+            self.assertIn("IEEEtran", ms.json()["content"])
+            self.assertEqual(mock_ms.await_args.kwargs["project"], "general")
+
+        chk = self.client.post(
+            "/api/research/write",
+            headers=self.headers,
+            json={"kind": "check", "tex_source": "\\begin{document}"},
+        )
+        self.assertEqual(chk.status_code, 200)
+        self.assertFalse(chk.json()["valid"])
+        self.assertGreater(len(chk.json()["issues"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -199,15 +199,16 @@ async def search_papers(payload: PaperSearchReq) -> dict[str, Any]:
     try:
         if payload.doi.strip():
             meta = await paper_svc.lookup_doi(payload.doi)
-            return {"ok": True, "mode": "doi", "results": [meta]}
+            return {"ok": True, "mode": "doi", "results": [meta], "papers": [meta]}
         if not payload.query.strip():
             raise HTTPException(status_code=400, detail="Provide a search query or DOI.")
+        src = "semantic_scholar" if payload.source.strip().lower() == "semantic" else payload.source.strip().lower()
         data = await paper_svc.search_papers(
             query=payload.query,
             limit=payload.limit,
-            source=payload.source,
+            source=src,
         )
-        return {"ok": True, "mode": "search", **data}
+        return {"ok": True, "mode": "search", "results": data.get("papers", []), **data}
     except HTTPException:
         raise
     except Exception as exc:
@@ -531,13 +532,14 @@ async def run_writer(payload: WriteReq) -> dict[str, Any]:
         )
         return {"ok": True, "kind": "table", "content": data.get("table", ""), **data}
     if kind == "manuscript":
+        ms_proj = "general" if proj == "all" else proj
         data = await writer_svc.build_latex_manuscript(
-            project=proj,
+            project=ms_proj,
             template=payload.template,
             title=payload.title,
             authors=payload.authors,
         )
-        return {"ok": True, "kind": "manuscript", "content": data.get("latex", ""), **data}
+        return {"ok": True, "kind": "manuscript", "content": data.get("tex", ""), **data}
     if kind == "check":
         if not payload.tex_source.strip():
             raise HTTPException(status_code=400, detail="Provide LaTeX source to check.")
