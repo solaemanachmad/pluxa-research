@@ -39,7 +39,7 @@ BUILTIN_PROVIDERS: dict[str, dict[str, str]] = {
     "gemini": {
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
         "default_model": "gemini-2.5-flash",
-        "embed_model": "text-embedding-004",
+        "embed_model": "gemini-embedding-001",
         "api_key_env": "GEMINI_API_KEY",
     },
     "openai": {
@@ -50,7 +50,7 @@ BUILTIN_PROVIDERS: dict[str, dict[str, str]] = {
     },
     "openrouter": {
         "base_url": "https://openrouter.ai/api/v1",
-        "default_model": "qwen/qwen-2.5-72b-instruct",
+        "default_model": "openai/gpt-oss-120b",
         "embed_model": "",
         "api_key_env": "OPENROUTER_API_KEY",
     },
@@ -84,6 +84,8 @@ class AIClient:
 
     def is_configured(self) -> bool:
         cfg = get_settings()
+        if cfg.pluxa_ai_url.strip() and cfg.pluxa_ai_token.strip():
+            return True
         if cfg.ai_api_key.strip():
             return True
         return any(
@@ -91,10 +93,26 @@ class AIClient:
             for info in BUILTIN_PROVIDERS.values()
         )
 
-    async def _resolve_provider(self, provider: str = "", for_embed: bool = False) -> dict[str, str]:
+    async def _resolve_provider(
+        self,
+        provider: str = "",
+        for_embed: bool = False,
+        skip_core: bool = False,
+    ) -> dict[str, str]:
         cfg = get_settings()
+        explicit = (provider or "").strip().lower()
+
+        # 0. Prefer Pluxa Core central AI Gateway (manages encrypted multi-account failover pool)
+        if not skip_core and not explicit and cfg.pluxa_ai_url.strip() and cfg.pluxa_ai_token.strip():
+            return {
+                "name": "pluxa-core",
+                "base_url": cfg.pluxa_ai_url.strip().rstrip("/"),
+                "model": "auto",
+                "api_key": cfg.pluxa_ai_token.strip(),
+            }
+
         providers = await self.get_providers()
-        requested = (provider or (cfg.embed_provider if for_embed else cfg.default_provider)).strip().lower()
+        requested = (explicit or (cfg.embed_provider if for_embed else cfg.default_provider)).strip().lower()
 
         # 1. Exact requested provider if key is set
         if requested in providers:
@@ -129,8 +147,8 @@ class AIClient:
             }
 
         raise RuntimeError(
-            "No LLM API key configured. Set QWEN_API_KEY, DEEPSEEK_API_KEY, BAIDU_API_KEY, "
-            "WEIXIN_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, or AI_API_KEY in .env."
+            "No AI provider configured. Add accounts in Pluxa Console (Integrations -> Accounts -> AI Providers) "
+            "or set provider keys in .env."
         )
 
     async def chat(
@@ -142,31 +160,39 @@ class AIClient:
     ) -> dict[str, Any]:
         cfg = get_settings()
         resolved = await self._resolve_provider(provider, for_embed=False)
-        chosen_model = model.strip() or resolved["model"]
         messages: list[dict[str, str]] = []
         if system:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
 
-        headers = {
-            "Authorization": f"Bearer {resolved['api_key']}",
-            "Content-Type": "application/json",
-        }
-        async with httpx.AsyncClient(timeout=float(cfg.ai_timeout)) as client:
-            resp = await client.post(
-                f"{resolved['base_url']}/chat/completions",
-                headers=headers,
-                json={"model": chosen_model, "messages": messages, "temperature": 0.2},
-            )
-            resp.raise_for_status()
-            data = resp.json()
+        async def _call(target: dict[str, str]) -> httpx.Response:
+            chosen = model.strip() or target["model"]
+            headers = {
+                "Authorization": f"Bearer {target['api_key']}",
+                "Content-Type": "application/json",
+            }
+            async with httpx.AsyncClient(timeout=float(cfg.ai_timeout)) as client:
+                return await client.post(
+                    f"{target['base_url']}/chat/completions",
+                    headers=headers,
+                    json={"model": chosen, "messages": messages, "temperature": 0.2},
+                )
+
+        resp = await _call(resolved)
+        if resp.status_code == 503 and resolved["name"] == "pluxa-core":
+            resolved = await self._resolve_provider(provider, for_embed=False, skip_core=True)
+            resp = await _call(resolved)
+        resp.raise_for_status()
+        data = resp.json()
 
         choices = data.get("choices") or [{}]
         reply = ((choices[0].get("message") or {}).get("content") or "").strip()
         usage = data.get("usage") or {}
+        actual_provider = resp.headers.get("x-pluxa-provider") or resolved["name"]
+        actual_model = data.get("model") or model.strip() or resolved["model"]
         return {
-            "provider": resolved["name"],
-            "model": chosen_model,
+            "provider": actual_provider,
+            "model": actual_model,
             "reply": reply,
             "tokens": usage.get("total_tokens", 0),
         }
@@ -217,31 +243,39 @@ class AIClient:
             return []
         cfg = get_settings()
         resolved = await self._resolve_provider(provider, for_embed=True)
-        chosen = model.strip() or resolved["model"]
-        headers = {
-            "Authorization": f"Bearer {resolved['api_key']}",
-            "Content-Type": "application/json",
-        }
-        payload: dict[str, Any] = {
-            "model": chosen,
-            "input": texts,
-            "dimensions": cfg.embedding_dim,
-        }
-        async with httpx.AsyncClient(timeout=float(cfg.ai_timeout)) as client:
-            resp = await client.post(
-                f"{resolved['base_url']}/embeddings",
-                headers=headers,
-                json=payload,
-            )
-            if resp.status_code == 400:
-                payload.pop("dimensions", None)
-                resp = await client.post(
-                    f"{resolved['base_url']}/embeddings",
+
+        async def _call(target: dict[str, str]) -> httpx.Response:
+            chosen = model.strip() or target["model"]
+            headers = {
+                "Authorization": f"Bearer {target['api_key']}",
+                "Content-Type": "application/json",
+            }
+            payload: dict[str, Any] = {
+                "model": chosen,
+                "input": texts,
+                "dimensions": cfg.embedding_dim,
+            }
+            async with httpx.AsyncClient(timeout=float(cfg.ai_timeout)) as client:
+                r = await client.post(
+                    f"{target['base_url']}/embeddings",
                     headers=headers,
                     json=payload,
                 )
-            resp.raise_for_status()
-            data = resp.json().get("data", [])
+                if r.status_code == 400:
+                    payload.pop("dimensions", None)
+                    r = await client.post(
+                        f"{target['base_url']}/embeddings",
+                        headers=headers,
+                        json=payload,
+                    )
+                return r
+
+        resp = await _call(resolved)
+        if resp.status_code == 503 and resolved["name"] == "pluxa-core":
+            resolved = await self._resolve_provider(provider, for_embed=True, skip_core=True)
+            resp = await _call(resolved)
+        resp.raise_for_status()
+        data = resp.json().get("data", [])
 
         vectors: list[list[float]] = []
         dim = cfg.embedding_dim
