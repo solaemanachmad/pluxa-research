@@ -98,6 +98,7 @@ class Database:
                 updated_at TIMESTAMPTZ DEFAULT NOW()
             );
             CREATE INDEX IF NOT EXISTS idx_reviews_manuscript ON review_comments(manuscript_id, status, id ASC);
+            CREATE INDEX IF NOT EXISTS idx_chunks_fts ON chunks USING gin (to_tsvector('english', content));
             """
         )
 
@@ -426,6 +427,43 @@ class Database:
         res = await pool.execute("DELETE FROM papers WHERE id = $1", paper_id)
         return res.endswith("1")
 
+    async def find_duplicate_paper(
+        self,
+        project_slug: str,
+        *,
+        doi: str = "",
+        url: str = "",
+        title: str = "",
+    ) -> dict[str, Any] | None:
+        pool = self._require_pool()
+        clean_proj = (project_slug or "general").strip().lower().replace(" ", "_") or "general"
+        clean_doi = doi.strip().lower().removeprefix("https://doi.org/").removeprefix("http://doi.org/")
+        clean_url = url.strip()
+        clean_title = " ".join(title.split()).lower()
+        if not (clean_doi or clean_url or clean_title):
+            return None
+        row = await pool.fetchrow(
+            """
+            SELECT p.id, p.project_slug, p.title, p.authors, p.year, p.doi, p.url, p.summary,
+                   p.method, p.dataset_used, p.key_metrics, p.limitations, p.storage_key, p.created_at,
+                   (SELECT COUNT(*) FROM chunks c WHERE c.paper_id = p.id) AS chunk_count
+            FROM papers p
+            WHERE p.project_slug = $1
+              AND (
+                    ($2 <> '' AND LOWER(TRIM(p.doi)) = $2)
+                 OR ($3 <> '' AND TRIM(p.url) = $3)
+                 OR ($4 <> '' AND LOWER(TRIM(p.title)) = $4)
+              )
+            ORDER BY p.id ASC
+            LIMIT 1
+            """,
+            clean_proj,
+            clean_doi,
+            clean_url,
+            clean_title,
+        )
+        return dict(row) if row else None
+
     # ------------------------------------------------------------------
     # Code References (Paper <-> GitHub / HuggingFace / Docs)
     # ------------------------------------------------------------------
@@ -603,23 +641,49 @@ class Database:
             if rows:
                 return [dict(r) for r in rows]
 
-        # Graceful keyword fallback if Mac mini embedding service is offline
-        pattern = f"%{query_text}%"
+        # Ranked PostgreSQL Full-Text Search (handles multi-word natural queries without external API keys)
+        clean_q = " ".join((query_text or "").split())
+        if clean_q:
+            rows = await pool.fetch(
+                """
+                SELECT c.id, c.paper_id, c.project_slug, p.title AS paper_title, p.doi, p.year,
+                       c.chunk_index, c.content,
+                       LEAST(1.0, ts_rank_cd(to_tsvector('english', c.content), plainto_tsquery('english', $2)) * 2.0 + 0.35) AS score
+                FROM chunks c
+                JOIN papers p ON p.id = c.paper_id
+                JOIN projects pr ON pr.slug = c.project_slug
+                WHERE ($1 = 'all' OR c.project_slug = $1)
+                  AND ($3 = '' OR pr.category = $3)
+                  AND to_tsvector('english', c.content) @@ plainto_tsquery('english', $2)
+                ORDER BY score DESC, c.id DESC
+                LIMIT $4
+                """,
+                clean_proj,
+                clean_q,
+                clean_cat,
+                top_k,
+            )
+            if rows:
+                return [dict(r) for r in rows]
+
+        # Multi-token substring fallback for non-English terms, model names, or partial symbols
+        tokens = [t for t in clean_q.split() if len(t) >= 2][:6]
+        patterns = [f"%{t}%" for t in tokens] if tokens else [f"%{clean_q}%"]
         rows = await pool.fetch(
             """
             SELECT c.id, c.paper_id, c.project_slug, p.title AS paper_title, p.doi, p.year,
-                   c.chunk_index, c.content, 0.5 AS score
+                   c.chunk_index, c.content, 0.45 AS score
             FROM chunks c
             JOIN papers p ON p.id = c.paper_id
             JOIN projects pr ON pr.slug = c.project_slug
             WHERE ($1 = 'all' OR c.project_slug = $1)
               AND ($3 = '' OR pr.category = $3)
-              AND c.content ILIKE $2
+              AND c.content ILIKE ANY($2::text[])
             ORDER BY c.id DESC
             LIMIT $4
             """,
             clean_proj,
-            pattern,
+            patterns,
             clean_cat,
             top_k,
         )
